@@ -194,7 +194,7 @@ export const runsResource = defineResourceApplication<UpdateRun, string>({
   getId: run => run.uid,
   adapter: {
     async list({ pageIndex, pageSize, filters, signal }) {
-      const query = Object.fromEntries(["table_update_uid", "outcome", "start_time", "end_time", "root_only"]
+      const query = Object.fromEntries(["table_update_uid", "outcome", "start_time", "end_time"]
         .map(key => [key, typeof filters?.[key] === "string" ? filters[key] : undefined]));
       return result(await metaTablesApi.listRuns({ ...query, limit: pageSize, offset: pageIndex * pageSize }, signal), pageIndex, pageSize);
     },

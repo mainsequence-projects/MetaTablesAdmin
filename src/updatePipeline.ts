@@ -23,9 +23,10 @@ export type PipelineNode = {
 };
 export type PipelineEdge = { source: string; target: string; kind: "reads" | "writes" | "depends_on" };
 export type UpdatePipeline = { root_id: string; nodes: PipelineNode[]; edges: PipelineEdge[] };
-export type HistoricalRunGraph = UpdatePipeline & {
-  availability: "available" | "unavailable"; root_run_uid: string | null; run_uid: string;
-  root_update_uid?: string; selected_node_id?: string; partial: boolean;
+/** An invocation's saved graph. It has heads, not one root: the nodes nothing else in it depends on. */
+export type HistoricalRunGraph = Omit<UpdatePipeline, "root_id"> & {
+  availability: "available" | "unavailable"; invocation_uid: string | null; run_uid: string | null;
+  head_ids: string[]; head_update_uids?: string[]; selected_node_id?: string | null; partial: boolean;
   started_at?: string; ended_at?: string | null; duration_seconds?: number | null;
   outcome?: string; job_run_uid?: string | null; version?: number;
 };

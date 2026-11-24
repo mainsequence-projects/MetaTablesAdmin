@@ -187,14 +187,15 @@ export function apiErrorDetail(detail: unknown): string | null {
 export function updateRunRecord(row: {
   uid: string; update_time_start: string; update_time_end?: string | null;
   error_on_update: boolean; trace_id?: string | null; updated_by_user_uid?: string | null;
-  root_run_uid?: string | null; table_update_uid?: string; updater_label?: string;
+  invocation_uid?: string | null; invocation_head?: boolean; table_update_uid?: string; updater_label?: string;
   graph_availability?: string; outcome?: string; job_run_uid?: string | null;
 }) {
   const duration = row.update_time_end ? (Date.parse(row.update_time_end) - Date.parse(row.update_time_start)) / 1000 : null;
   return { uid: row.uid, started_at: row.update_time_start, ended_at: row.update_time_end,
     duration_seconds: duration !== null && Number.isFinite(duration) ? Math.max(0, duration) : null,
     result: !row.update_time_end ? "unfinished" : row.error_on_update ? "error" : "success",
-    root_run_uid: row.root_run_uid, table_update_uid: row.table_update_uid, updater_label: row.updater_label,
+    invocation_uid: row.invocation_uid, invocation_head: Boolean(row.invocation_head),
+    table_update_uid: row.table_update_uid, updater_label: row.updater_label,
     graph_availability: row.graph_availability, outcome: row.outcome, job_run_uid: row.job_run_uid,
     trace_id: row.trace_id, actor_uid: row.updated_by_user_uid };
 }

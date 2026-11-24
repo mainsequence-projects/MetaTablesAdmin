@@ -7,7 +7,7 @@ import { RunExplorer } from "./RunExplorer";
 
 const OUTCOMES = [["", "All"], ["succeeded", "Succeeded"], ["failed", "Failed"], ["unfinished", "Unfinished"]] as const;
 const RELATIVE: Record<string, number> = { "1h": 3600e3, "24h": 86400e3, "7d": 7 * 86400e3 };
-const FILTER_KEYS = ["updater", "outcome", "since", "start", "end", "root_only"];
+const FILTER_KEYS = ["updater", "outcome", "since", "start", "end", "view"];
 
 /** Updaters read by their class name, as runs label them; the output table explains which one. */
 function updaterOption(row: DataUpdateDetail) {
@@ -22,10 +22,12 @@ export function RunsPage({ uid }: { uid: string | null }) {
   // Links from before relative ranges carry explicit bounds; they open as a custom range.
   const since = search.get("since") || (search.get("start") || search.get("end") ? "custom" : "");
   const relativeStart = useMemo(() => RELATIVE[since] ? new Date(Date.now() - RELATIVE[since]).toISOString() : undefined, [since]);
-  const query = { table_update_uid: search.get("updater") || undefined, outcome: search.get("outcome") || undefined,
+  // One row per invocation, named by its heads, in place of one row per attempt.
+  const invocations = search.get("view") === "invocations";
+  const updater = search.get("updater") || undefined;
+  const query = { ...(invocations ? { head_update_uid: updater } : { table_update_uid: updater }), outcome: search.get("outcome") || undefined,
     start_time: since === "custom" ? search.get("start") || undefined : relativeStart,
-    end_time: since === "custom" ? search.get("end") || undefined : undefined,
-    root_only: search.get("root_only") === "true" ? "true" : undefined };
+    end_time: since === "custom" ? search.get("end") || undefined : undefined };
   const producers = useRemote(`run-producers-${producerSearch}`, signal => metaTablesApi.listUpdates({ search: producerSearch, limit: 100 }, signal));
   const update = (values: Record<string, string>) => setSearch(previous => {
     const next = new URLSearchParams(previous);
@@ -40,12 +42,12 @@ export function RunsPage({ uid }: { uid: string | null }) {
     return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   };
   const producerOptions = [{ value: "", label: "All updaters" }, ...(producers.status === "ready" ? producers.data.results.map(updaterOption) : [])];
-  if (query.table_update_uid && !producerOptions.some(item => item.value === query.table_update_uid)) {
-    producerOptions.push({ value: query.table_update_uid, label: query.table_update_uid });
+  if (updater && !producerOptions.some(item => item.value === updater)) {
+    producerOptions.push({ value: updater, label: updater });
   }
-  const active = [search.get("updater"), search.get("outcome"), since, query.root_only].filter(Boolean).length;
+  const active = [updater, search.get("outcome"), since, invocations].filter(Boolean).length;
   const filters = <>
-    <Picker ariaLabel="Updater" value={query.table_update_uid || ""} options={producerOptions} fullWidth
+    <Picker ariaLabel={invocations ? "Head updater" : "Updater"} value={updater || ""} options={producerOptions} fullWidth
       searchable searchPlaceholder="Search updater, table or hash" searchValue={producerSearch} onSearchValueChange={setProducerSearch}
       loading={producers.status === "loading"} onValueChange={value => update({ updater: value })} />
     <div className="mt-runs__toggles" role="group" aria-label="Outcome">
@@ -58,8 +60,8 @@ export function RunsPage({ uid }: { uid: string | null }) {
       <Picker ariaLabel="Started" value={since} fitContent onValueChange={value => update(value === "custom" ? { since: value } : { since: value, start: "", end: "" })}
         options={[{ value: "", label: "Any time" }, { value: "1h", label: "Last hour" }, { value: "24h", label: "Last 24 hours" },
           { value: "7d", label: "Last 7 days" }, { value: "custom", label: "Custom range" }]} />
-      <Button size="small" variant={query.root_only ? "secondary" : "ghost"} aria-pressed={Boolean(query.root_only)}
-        onClick={() => update({ root_only: query.root_only ? "" : "true" })}>Root invocations only</Button>
+      <Button size="small" variant={invocations ? "secondary" : "ghost"} aria-pressed={invocations}
+        title="One row per invocation, named by its heads" onClick={() => update({ view: invocations ? "" : "invocations", invocation: "" })}>Invocations</Button>
     </div>
     {since === "custom" && <div className="mt-runs__range">
       {(["start", "end"] as const).map(key => <Field key={key} label={key === "start" ? "From (local time)" : "Before (local time)"}>
@@ -70,9 +72,13 @@ export function RunsPage({ uid }: { uid: string | null }) {
       Clear {active} {active === 1 ? "filter" : "filters"}
     </Button></div>}
   </>;
-  return <RunExplorer title="Runs" description="Recorded attempts, newest first. Select one to inspect its invocation and logs."
-    toolbar={filters} filters={query} runUid={uid} runPath={run => {
-      const next = new URLSearchParams(search); next.delete("node"); next.delete("run");
+  return <RunExplorer title="Runs" description={invocations ? "Invocations, newest first. Select one to inspect its whole graph and logs."
+      : "Recorded attempts, newest first. Select one to inspect its invocation and logs."}
+    toolbar={filters} filters={query} runUid={uid} invocations={invocations} runPath={run => {
+      const next = new URLSearchParams(search); next.delete("node"); next.delete("run"); next.delete("invocation");
       return `/runs/${encodeURIComponent(run)}${next.size ? `?${next}` : ""}`;
+    }} invocationPath={invocation => {
+      const next = new URLSearchParams(search); next.delete("node"); next.delete("run"); next.set("invocation", invocation);
+      return `/runs?${next}`;
     }} />;
 }

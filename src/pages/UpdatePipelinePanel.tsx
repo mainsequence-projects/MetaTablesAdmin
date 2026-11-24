@@ -24,18 +24,18 @@ const kindLabel = (node: PipelineNode) => node.kind === "update" ? "Time Index T
   : node.kind === "time_index_table" ? "Time Index MetaTable" : "MetaTable";
 const statusLabel = (status?: string | null) => ({ Q: "Latest: queued", U: "Latest: updating", S: "Latest: success", E: "Latest: error",
   pending: "Pending", running: "Started · unfinished", succeeded: "Succeeded", failed: "Failed", blocked: "Blocked", skipped: "Skipped", not_run: "Not run" })[status ?? ""] ?? status ?? "No run status";
-type FlowNode = Node<{ node: PipelineNode; state: "idle" | "dim" | "lit" | "selected"; root: boolean }, "pipeline">;
+type FlowNode = Node<{ node: PipelineNode; state: "idle" | "dim" | "lit" | "selected"; root: boolean; head: boolean }, "pipeline">;
 
 /** Node geometry and semantic zoom ported from the fixed-income ModelGraph. */
 const PipelineFlowNode = memo(function PipelineFlowNode({ data }: NodeProps<FlowNode>) {
-  const { node, state, root } = data;
+  const { node, state, root, head } = data;
   const Icon = node.kind === "update" ? RefreshCw : node.kind === "time_index_table" ? TimeIndexMetaTableIcon : Table2;
-  return <div className="mt-pnode" data-kind={node.kind} data-state={state} data-root={root || undefined} title={`${kindLabel(node)}: ${node.label}`}>
+  return <div className="mt-pnode" data-kind={node.kind} data-state={state} data-root={root || undefined} data-head={head || undefined} title={`${kindLabel(node)}: ${node.label}`}>
     <Handle className="mt-pnode__handle" isConnectable={false} position={Position.Left} type="target" />
     <Icon aria-hidden="true" size={18} className="mt-pnode__icon" />
     <span className="mt-pnode__text">
       <span className="mt-pnode__label">{pipelineNodeLabel(node)}</span>
-      <span className="mt-pnode__meta">{node.kind === "update" ? statusLabel(node.status) : kindLabel(node)}{root ? node.kind === "update" ? " · This update" : " · This table" : ""}</span>
+      <span className="mt-pnode__meta">{node.kind === "update" ? statusLabel(node.status) : kindLabel(node)}{head ? " · Head" : ""}{root ? node.kind === "update" ? " · This update" : " · This table" : ""}</span>
     </span>
     {node.kind === "update" && <i aria-hidden="true" className="mt-pnode__status" data-status={node.status} />}
     <Link className="mt-pnode__open nodrag nopan" to={nodePath(node)} aria-label={`Open ${node.kind === "update" ? "updater" : "table"} ${pipelineNodeLabel(node)}`} onClick={event => event.stopPropagation()}><ArrowUpRight size={15} aria-hidden="true" /></Link>
@@ -64,9 +64,11 @@ export function UpdatePipelinePanel({ uid, updateUid }: { uid: string; updateUid
   </DetailSection>;
 }
 
-export function UpdatePipelineCanvas({ graph, selectedNodeId, onSelectNode, historical = false }: {
+export function UpdatePipelineCanvas({ graph, selectedNodeId, onSelectNode, historical = false, headIds }: {
   graph: UpdatePipeline; selectedNodeId?: string | null; onSelectNode?: (id: string | null) => void;
   historical?: boolean;
+  /** The heads of an invocation's graph; each is marked. `graph.root_id` is the opened node, if any. */
+  headIds?: readonly string[];
 }) {
   const [readColor, writeColor] = useChartColors();
   const [selectedId, setSelectedId] = useState<string | null>(selectedNodeId ?? null);
@@ -96,8 +98,8 @@ export function UpdatePipelineCanvas({ graph, selectedNodeId, onSelectNode, hist
   const flowNodes: FlowNode[] = shownNodes.map(node => {
     const box = layout.boxes.get(node.id)!;
     return { id: node.id, type: "pipeline", position: { x: box.x, y: box.y }, width: box.width, height: box.height,
-      data: { node, root: node.id === graph.root_id, state: selected ? node.id === selected.id ? "selected" : shownIds?.has(node.id) ? "lit" : "idle" : needle && !matchIds.has(node.id) ? "dim" : "idle" },
-      draggable: false, connectable: false, ariaLabel: `${kindLabel(node)} ${pipelineNodeLabel(node)}, ${node.kind === "update" ? statusLabel(node.status) : node.id === graph.root_id ? "this table" : "table"}` };
+      data: { node, root: node.id === graph.root_id, head: Boolean(headIds?.includes(node.id)), state: selected ? node.id === selected.id ? "selected" : shownIds?.has(node.id) ? "lit" : "idle" : needle && !matchIds.has(node.id) ? "dim" : "idle" },
+      draggable: false, connectable: false, ariaLabel: `${kindLabel(node)} ${pipelineNodeLabel(node)}, ${node.kind === "update" ? statusLabel(node.status) : node.id === graph.root_id ? "this table" : "table"}${headIds?.includes(node.id) ? ", head of the invocation" : ""}` };
   });
   const flowEdges: Edge[] = shownEdges.map((edge, index) => ({
     id: `${edge.source}-${edge.target}-${edge.kind}-${index}`, source: edge.source, target: edge.target,

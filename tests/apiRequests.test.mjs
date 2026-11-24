@@ -421,17 +421,18 @@ test("run history and log cursors use the implemented MetaTables routes", async 
   assert.equal((await logs).availability, "expired");
 });
 
-test("selected Run detail preserves its own identity, timing and outcome independently of its parent", async () => {
+test("selected Run detail preserves its own identity, timing and outcome independently of its invocation", async () => {
   const calls = transport();
   const pending = api.run("selected-attempt");
   await Promise.resolve();
   assert.equal(calls[0].path, "/table-update-runs/selected-attempt/");
-  calls[0].respond({ uid: "selected-attempt", root_run_uid: "parent-execution", table_update_uid: "prices",
+  calls[0].respond({ uid: "selected-attempt", invocation_uid: "its-invocation", invocation_head: false, table_update_uid: "prices",
     update_time_start: "2026-10-01T09:08:52.880Z", update_time_end: "2026-10-01T09:08:53.532Z",
     error_on_update: false, outcome: "succeeded", trace_id: "shared-trace" });
   const selected = await pending;
   assert.equal(selected.uid, "selected-attempt");
-  assert.equal(selected.root_run_uid, "parent-execution");
+  assert.equal(selected.invocation_uid, "its-invocation");
+  assert.equal(selected.invocation_head, false);
   assert.equal(selected.table_update_uid, "prices");
   assert.equal(selected.started_at, "2026-10-01T09:08:52.880Z");
   assert.equal(selected.ended_at, "2026-10-01T09:08:53.532Z");
@@ -440,56 +441,59 @@ test("selected Run detail preserves its own identity, timing and outcome indepen
   assert.equal(selected.result, "success");
 });
 
-test("Runs shows attempts without a graph and does not force root-only filtering", async () => {
-  for (const root_only of [undefined, "false"]) {
-    const calls = transport();
-    const history = api.listRuns({ root_only, limit: 25, offset: 0 });
-    await Promise.resolve();
-    const url = new URL(calls[0].path, "https://example.test");
-    assert.equal(url.pathname, "/table-update-runs/");
-    assert.equal(url.searchParams.get("root_only"), root_only ?? null);
-    calls[0].respond({ count: 1, results: [{ uid: "older-attempt", root_run_uid: null,
-      update_time_start: "2026-09-28T10:00:00Z", graph_availability: "unavailable" }] });
-    const page = await history;
-    assert.equal(page.count, 1);
-    assert.equal(page.results[0].uid, "older-attempt");
-    assert.equal(page.results[0].root_run_uid, null);
-    assert.equal(page.results[0].graph_availability, "unavailable");
-  }
-});
-
-test("Runs honors explicit root filtering and retrieves the saved graph and invocation logs", async () => {
+test("Runs shows attempts without a graph: they belong to no invocation", async () => {
   const calls = transport();
-  const history = api.listRuns({ root_only: "true", table_update_uid: "producer", outcome: "failed", limit: 25, offset: 0 });
+  const history = api.listRuns({ limit: 25, offset: 0 });
   await Promise.resolve();
   const url = new URL(calls[0].path, "https://example.test");
-  assert.equal(url.searchParams.get("root_only"), "true");
-  assert.equal(url.searchParams.get("table_update_uid"), "producer");
-  assert.equal(url.searchParams.get("outcome"), "failed");
-  calls[0].respond({ count: 1, results: [{ uid: "old-root", root_run_uid: "old-root", updater_label: "Producer",
-    table_update_uid: "producer", update_time_start: "2026-09-28T10:00:00Z", update_time_end: "2026-09-28T10:00:03Z",
-    error_on_update: true, graph_availability: "available", outcome: "failed" }] });
-  const run = (await history).results[0];
-  assert.equal(run.root_run_uid, "old-root");
-  assert.equal(run.updater_label, "Producer");
-  const oldGraph = api.runGraph(run.uid), newGraph = api.runGraph("new-root");
+  assert.equal(url.pathname, "/table-update-runs/");
+  calls[0].respond({ count: 1, results: [{ uid: "older-attempt", invocation_uid: null,
+    update_time_start: "2026-09-28T10:00:00Z", graph_availability: "unavailable" }] });
+  const page = await history;
+  assert.equal(page.count, 1);
+  assert.equal(page.results[0].uid, "older-attempt");
+  assert.equal(page.results[0].invocation_uid, null);
+  assert.equal(page.results[0].invocation_head, false);
+  assert.equal(page.results[0].graph_availability, "unavailable");
+});
+
+test("Runs lists invocations by head and reads one whole graph by invocation or by any of its runs", async () => {
+  const calls = transport();
+  const history = api.listInvocations({ head_update_uid: "producer", outcome: "failed", limit: 25, offset: 0 });
   await Promise.resolve();
-  assert.equal(calls[1].path, "/table-update-runs/old-root/graph/");
-  assert.equal(calls[2].path, "/table-update-runs/new-root/graph/");
-  calls[1].respond({ root_run_uid: "old-root", nodes: [{ uid: "producer", state: "blocked", run_uid: "old-attempt" }] });
-  calls[2].respond({ root_run_uid: "new-root", nodes: [{ uid: "producer", state: "succeeded", run_uid: "new-attempt" }] });
-  assert.equal((await newGraph).nodes[0].state, "succeeded");
-  const selected = (await oldGraph).nodes[0];
-  assert.equal(selected.state, "blocked");
-  const logs = api.invocationLogs(selected.run_uid, { cursor: "saved:50", level: "error", run_uid: selected.run_uid });
+  const url = new URL(calls[0].path, "https://example.test");
+  assert.equal(url.pathname, "/update-invocations/");
+  assert.equal(url.searchParams.get("head_update_uid"), "producer");
+  assert.equal(url.searchParams.get("outcome"), "failed");
+  calls[0].respond({ count: 1, results: [{ uid: "old-invocation", started_at: "2026-09-28T10:00:00Z", ended_at: "2026-09-28T10:00:03Z",
+    duration_seconds: 3, outcome: "failed", head_count: 2, node_count: 3,
+    heads: [{ update_uid: "producer", label: "Producer", state: "blocked", run_uid: null },
+      { update_uid: "other", label: "Other", state: "succeeded", run_uid: "other-attempt" }] }] });
+  const invocation = (await history).results[0];
+  assert.equal(invocation.uid, "old-invocation");
+  assert.deepEqual(invocation.heads.map(head => head.label), ["Producer", "Other"]);
+  // A blocked head has no run: the invocation is opened by its own uid.
+  assert.equal(invocation.heads[0].run_uid, null);
+  const whole = api.invocationGraph(invocation.uid), fromRun = api.runGraph("other-attempt");
+  await Promise.resolve();
+  assert.equal(calls[1].path, "/update-invocations/old-invocation/graph/");
+  assert.equal(calls[2].path, "/table-update-runs/other-attempt/graph/");
+  const nodes = [{ id: "update:producer", uid: "producer", state: "blocked", run_uid: null },
+    { id: "update:other", uid: "other", state: "succeeded", run_uid: "other-attempt" }];
+  calls[1].respond({ invocation_uid: "old-invocation", run_uid: null, selected_node_id: null, head_ids: ["update:other", "update:producer"], nodes, edges: [] });
+  calls[2].respond({ invocation_uid: "old-invocation", run_uid: "other-attempt", selected_node_id: "update:other", head_ids: ["update:other", "update:producer"], nodes, edges: [] });
+  const [opened, selected] = [await whole, await fromRun];
+  assert.deepEqual(opened.nodes, selected.nodes);
+  assert.deepEqual(opened.head_ids, selected.head_ids);
+  assert.equal(opened.selected_node_id, null);
+  assert.equal(selected.selected_node_id, "update:other");
+  const logs = api.invocationLogs("other-attempt", { cursor: "saved:50", level: "error" });
   await Promise.resolve();
   const logUrl = new URL(calls[3].path, "https://example.test");
-  assert.equal(logUrl.pathname, "/table-update-runs/old-attempt/invocation-logs/");
+  assert.equal(logUrl.pathname, "/table-update-runs/other-attempt/invocation-logs/");
   assert.equal(logUrl.searchParams.get("cursor"), "saved:50");
-  assert.equal(logUrl.searchParams.get("run_uid"), "old-attempt");
   calls[3].respond({ rows: [], availability: "expired", next_cursor: null, truncated: false });
   assert.equal((await logs).availability, "expired");
-  assert.equal(selected.state, "blocked");
 });
 
 test("table run history includes dependency attempts and filters before pagination", async () => {
@@ -500,14 +504,13 @@ test("table run history includes dependency attempts and filters before paginati
   assert.equal(url.pathname, "/table-update-runs/");
   assert.equal(url.searchParams.get("output_table_uid"), "daily-close");
   assert.equal(url.searchParams.get("offset"), "25");
-  assert.equal(url.searchParams.has("root_only"), false);
-  calls[0].respond({ count: 26, results: [{ uid: "dependency-attempt", root_run_uid: "root-invocation", table_update_uid: "producer",
+  calls[0].respond({ count: 26, results: [{ uid: "dependency-attempt", invocation_uid: "its-invocation", table_update_uid: "producer",
     update_time_start: "2026-09-29T10:00:00Z", update_time_end: "2026-09-29T10:00:02Z", error_on_update: false }] });
   const attempt = (await history).results[0];
   const pending = api.runGraph(attempt.uid);
   await Promise.resolve();
   assert.equal(calls[1].path, "/table-update-runs/dependency-attempt/graph/");
-  calls[1].respond({ root_run_uid: "root-invocation", selected_node_id: "update:producer", nodes: [], edges: [] });
+  calls[1].respond({ invocation_uid: "its-invocation", selected_node_id: "update:producer", head_ids: [], nodes: [], edges: [] });
   assert.equal((await pending).selected_node_id, "update:producer");
 });
 
