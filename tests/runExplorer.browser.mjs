@@ -82,10 +82,33 @@ const multi = (() => {
     ] };
 })();
 const multiRuns = { 'multi-prices': 'prices', 'multi-fx': 'fx', 'multi-other': 'other' };
+// Two heads of one class, as when one updater runs with two configurations. Each writes its own table.
+const alike = (() => {
+  const day = '2026-10-02';
+  const update = (id, label, hash, output, second) => ({ id: `update:${id}`, uid: id, kind: 'update', label, update_hash: hash, output_table_uid: output, state: 'succeeded', status: 'succeeded',
+    run_uid: `alike-${id}`, attempt_started_at: at(day, second), attempt_ended_at: at(day, second + 1), started_at: at(day, second), ended_at: at(day, second + 1) });
+  return { availability: 'available', run_uid: null, invocation_uid: 'alike', head_update_uids: ['growth', 'income'], head_ids: ['update:growth', 'update:income'],
+    selected_node_id: null, started_at: at(day, 0), ended_at: at(day, 3), duration_seconds: 3, outcome: 'succeeded', partial: false,
+    nodes: [
+      { id: `table:${table}`, uid: table, kind: 'time_index_table', label: 'daily_close' },
+      { id: 'table:growth', uid: 'growth-weights', kind: 'time_index_table', label: 'growth_weights' },
+      { id: 'table:income', uid: 'income-weights', kind: 'time_index_table', label: 'income_weights' },
+      update('prices', 'RecordedPrices', 'recordedprices_0c9d1e2f3a', table, 0),
+      update('growth', 'Rebalance', 'rebalance_3fa2c1d09e', 'growth-weights', 1),
+      update('income', 'Rebalance', 'rebalance_77b0e4aa12', 'income-weights', 2),
+    ], edges: [
+      { source: 'update:prices', target: `table:${table}`, kind: 'writes' },
+      { source: 'update:prices', target: 'update:growth', kind: 'depends_on' },
+      { source: 'update:prices', target: 'update:income', kind: 'depends_on' },
+      { source: 'update:growth', target: 'table:growth', kind: 'writes' },
+      { source: 'update:income', target: 'table:income', kind: 'writes' },
+    ] };
+})();
 const invocationRow = { uid: 'multi', started_at: multi.started_at, ended_at: multi.ended_at, duration_seconds: 3, outcome: 'failed', job_run_uid: null,
   head_count: 2, node_count: 4, heads: [{ update_uid: 'other', label: 'OtherReturns', state: 'succeeded', run_uid: 'multi-other' },
     { update_uid: 'returns', label: 'DailyReturns', state: 'blocked', run_uid: null }] };
 const logs = (uid, params) => {
+  if (uid.startsWith('alike')) return { rows: [], availability: 'available', next_cursor: null, truncated: false, run_statuses: {}, start_time: at('2026-10-02', -3600), end_time: at('2026-10-02', 3600) };
   if (uid in multiRuns) return { rows: Object.keys(multiRuns).map((runUid, index) => ({ uid: `log-${runUid}`, run_uid: runUid, timestamp: at('2026-10-01', 0.1 + index),
     level: runUid === 'multi-fx' ? 'error' : 'info', event: 'example', message: `Captured log from ${runUid}`, source: 'test', context: {} })),
     availability: 'available', next_cursor: null, truncated: false, run_statuses: {}, start_time: at('2026-10-01', -3600), end_time: at('2026-10-01', 3600) };
@@ -118,6 +141,7 @@ try {
       data_source: { uid: 'source', display_name: 'Local', class_type: 'sqlite', status: 'AVAILABLE', storage_access_mode: 'read_write' }, data_source_error: null,
       bootstrap: { active: true }, dialect: 'sqlite', paramstyle: 'named', default_schema: 'public' };
     else if (path.endsWith('/update-invocations/multi/graph/')) result = multi;
+    else if (path.endsWith('/update-invocations/alike/graph/')) result = alike;
     else if (/\/update-invocations\/.+\/graph\/$/.test(path)) result = { ...graph(path.split('/').at(-3)), run_uid: null, selected_node_id: null };
     else if (path.endsWith('/update-invocations/')) result = { count: 1, results: [invocationRow] };
     else if (/\/table-update-runs\/.+\/graph\/$/.test(path)) {
@@ -335,6 +359,15 @@ try {
   assert.equal(await canvas.locator('.react-flow__node').count(), 7);
   assert.match(await canvas.locator('[data-id="update:other"]').innerText(), /Head · This update/);
   assert.match(await canvas.locator('[data-id="update:returns"]').innerText(), /Head/);
+  // Heads of one class are counted in the invocation's name and told apart by their hash everywhere else.
+  await page.goto(`${origin}/runs?invocation=alike`);
+  await invocationSummary.getByRole('heading', { name: 'Rebalance ×2', exact: true }).waitFor();
+  await timeline.waitFor();
+  assert.deepEqual((await rows.locator('.mt-timeline__label').allInnerTexts()).sort(), ['Rebalance · 3fa2c1', 'Rebalance · 77b0e4', 'RecordedPrices']);
+  await page.getByRole('button', { name: 'Lineage graph', exact: true }).click();
+  await canvas.waitFor();
+  assert.match(await canvas.locator('[data-id="update:growth"]').innerText(), /Rebalance · 3fa2c1[\s\S]*Head/);
+  assert.match(await canvas.locator('[data-id="update:income"]').innerText(), /Rebalance · 77b0e4[\s\S]*Head/);
   await page.goto(`${origin}/runs/child-run`);
   await timeline.waitFor();
   await assertChildSummary(false);

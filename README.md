@@ -19,7 +19,10 @@ invocation is one run of a graph of updaters (MetaTables ADR 0031): its **heads*
 are the updaters nothing else in the graph depends on, and it can have several.
 Attempts of one invocation stay together, its heads first and its dependencies
 indented under them. **Invocations** lists one row per invocation, named by its
-heads ("Rebalance A + 2 more"), from `/update-invocations/`. The header names the
+heads ("RollingVolatility + 1 more"), from `/update-invocations/`. An updater is named
+by its class; updaters of one class shown together also show the start of their update
+hash ("Rebalance · 3fa2c1"), and an invocation counts heads of one class
+("Rebalance ×3"). The header names the
 Run's updater, outcome, duration, start time and UID, and whether it is a head or
 a dependency; **Invocation** opens the invocation by its own uid
 (`/runs?invocation={uid}`) with no run selected, which is how a head that never

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutUpdatePipeline, pipelineLineage, pipelineNodeLabel, pipelineNodeNamespaces } from "../src/updatePipeline.ts";
+import { headsLabel, layoutUpdatePipeline, pipelineLineage, pipelineNodeLabel, pipelineNodeNamespaces, shortUpdateHash, updaterNames, withUpdaterNames } from "../src/updatePipeline.ts";
 
 const node = (id, kind = "table") => ({ id, uid: id, label: id, kind });
 const edge = (source, target, kind = "reads") => ({ source, target, kind });
@@ -54,4 +54,32 @@ test("empty, isolated and corrupt cyclic graphs keep finite geometry and termina
   const trace = pipelineLineage("a", [edge("a", "b"), edge("b", "a")]);
   assert.deepEqual([...trace.upstream], ["b"]);
   assert.deepEqual([...trace.downstream], ["b"]);
+});
+
+test("updaters of one class are told apart by their hash, and others keep their class name", () => {
+  const updater = (uid, label, digest) => ({ id: `update:${uid}`, uid, label, kind: "update", update_hash: `${label.toLowerCase()}_${digest}` });
+  const nodes = [updater("a", "Rebalance", "3fa2c1d09e"), updater("b", "Rebalance", "77b0e4aa12"), updater("p", "Prices", "0c9d1e2f3a"),
+    { id: "table:t", uid: "t", label: "Rebalance", kind: "time_index_table" }];
+  assert.equal(shortUpdateHash("rolling_volatility_13fc8dd078822b20"), "13fc8d");
+  assert.equal(shortUpdateHash(undefined), "");
+  assert.deepEqual([...updaterNames(nodes.slice(0, 3))], [["a", "Rebalance · 3fa2c1"], ["b", "Rebalance · 77b0e4"], ["p", "Prices"]]);
+  // One updater seen several times, as in a page of its attempts, is not two updaters.
+  assert.deepEqual([...updaterNames([nodes[0], nodes[0]])], [["a", "Rebalance"]]);
+  // Without a hash there is nothing to add.
+  assert.deepEqual([...updaterNames([{ uid: "a", label: "Rebalance" }, { uid: "b", label: "Rebalance" }]).values()], ["Rebalance", "Rebalance"]);
+  const graph = withUpdaterNames({ nodes, edges: [] });
+  assert.deepEqual(graph.nodes.map(pipelineNodeLabel), ["Rebalance · 3fa2c1", "Rebalance · 77b0e4", "Prices", "Rebalance"]);
+  // The class stays the label: heads are counted by it.
+  assert.deepEqual(graph.nodes.map(item => item.label), ["Rebalance", "Rebalance", "Prices", "Rebalance"]);
+});
+
+test("an invocation is named by its heads, counting those of one class", () => {
+  assert.equal(headsLabel(["DailyReturns"]), "DailyReturns");
+  assert.equal(headsLabel(["Volatility", "Average"]), "Volatility + 1 more");
+  assert.equal(headsLabel(["Rebalance", "Rebalance", "Rebalance"]), "Rebalance ×3");
+  assert.equal(headsLabel(["Rebalance", "Average", "Rebalance"]), "Rebalance ×2 + 1 more");
+  // The reader sees one head of three.
+  assert.equal(headsLabel(["Rebalance"], 3), "Rebalance + 2 more");
+  assert.equal(headsLabel([], 2), "2 heads");
+  assert.equal(headsLabel([]), "Invocation");
 });

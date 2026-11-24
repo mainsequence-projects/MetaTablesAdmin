@@ -7,7 +7,7 @@ import { Copy, Network, PanelLeftClose, PanelLeftOpen, RefreshCw } from "lucide-
 import { metaTablesApi, type UpdateInvocation, type UpdateLog, type UpdateRun } from "../api";
 import { detailPath } from "../navigation";
 import { epoch, formatDuration, formatInstant, runTimeline, type RunTimeline as Timeline } from "../runTimeline";
-import { pipelineNodeLabel, type HistoricalRunGraph } from "../updatePipeline";
+import { headsLabel, pipelineNodeLabel, updaterNames, type HistoricalRunGraph } from "../updatePipeline";
 import { Badge, Button, DetailSection, formatDate, RemoteContent, StatePanel, useRemote } from "../ui";
 import { RunLogStream, useInvocationLogs, type LogScope } from "./RunLogStream";
 import { RunTimeline, StateIcon, stateLabel } from "./RunTimeline";
@@ -35,10 +35,10 @@ export function invocationRows(runs: readonly UpdateRun[]) {
   });
 }
 
-/** An invocation is named by its heads: "DailyReturns", or "Rebalance A + 2 more". */
-export function headsLabel(labels: readonly string[], total = labels.length) {
-  if (!labels.length) return total ? `${total} ${total === 1 ? "head" : "heads"}` : "Invocation";
-  return total > 1 ? `${labels[0]} + ${total - 1} more` : labels[0];
+/** The updaters a page of attempts shows, named so two of one class read apart. */
+export function attemptNames(runs: readonly UpdateRun[]) {
+  return updaterNames(runs.flatMap(run => run.table_update_uid && run.updater_label
+    ? [{ uid: run.table_update_uid, label: run.updater_label, update_hash: run.update_hash }] : []));
 }
 /** The heads the reader can see, in the invocation's own order, so a list row and its detail name it alike. */
 const graphHeads = (graph: HistoricalRunGraph) => graph.head_ids.flatMap(id => graph.nodes.filter(node => node.id === id));
@@ -118,8 +118,9 @@ export function RunExplorer({ tableUid, updateUid, runUid, invocationUid, invoca
           <div className="mt-runs__count">{page.count} {invocations ? page.count === 1 ? "invocation" : "invocations" : page.count === 1 ? "run attempt" : "run attempts"} · Newest first</div>
           {page.invocations.length ? <ol className="mt-runs__list" aria-label="Invocations">{page.invocations.map(item => {
             const name = headsLabel(item.heads.map(head => head.label), item.head_count);
+            const headNames = [...updaterNames(item.heads.map(head => ({ ...head, uid: head.update_uid }))).values()];
             return <li key={item.uid}><Button size="small" variant={item.uid === selectedInvocation ? "secondary" : "ghost"} className="mt-runs__item"
-              title={`${formatInstant(item.started_at)} · ${item.outcome} · ${item.heads.map(head => head.label).join(", ") || name} · ${item.uid}`}
+              title={`${formatInstant(item.started_at)} · ${item.outcome} · ${headNames.join(", ") || name} · ${item.uid}`}
               aria-current={item.uid === selectedInvocation ? "true" : undefined} onClick={() => navigate(invocationHref(item.uid))}
               aria-label={`Invocation ${formatInstant(item.started_at)}, ${item.outcome}, ${name}, ${item.uid}`}><span className="mt-runs__item-content">
               <span className="mt-runs__status" data-outcome={item.outcome} aria-hidden="true" />
@@ -128,15 +129,17 @@ export function RunExplorer({ tableUid, updateUid, runUid, invocationUid, invoca
               <span className="mt-runs__duration">{formatDuration(item.duration_seconds)}</span>
             </span></Button></li>;
           })}</ol>
-          : page.runs.length ? <ol className="mt-runs__list" aria-label="Run attempts">{invocationRows(page.runs).map(({ run, child }) =>
-            <li key={run.uid} data-child={child || undefined}><Button size="small" variant={run.uid === selectedUid ? "secondary" : "ghost"} className="mt-runs__item"
-              title={`${formatInstant(run.started_at)} · ${outcome(run)} · ${run.updater_label || run.table_update_uid || "Update"} · ${run.uid}`} aria-current={run.uid === selectedUid ? "true" : undefined}
+          : page.runs.length ? <ol className="mt-runs__list" aria-label="Run attempts">{invocationRows(page.runs).map(({ run, child }) => {
+            const updater = attemptNames(page.runs).get(run.table_update_uid ?? "") || run.updater_label || run.table_update_uid || "Update";
+            return <li key={run.uid} data-child={child || undefined}><Button size="small" variant={run.uid === selectedUid ? "secondary" : "ghost"} className="mt-runs__item"
+              title={`${formatInstant(run.started_at)} · ${outcome(run)} · ${updater} · ${run.uid}`} aria-current={run.uid === selectedUid ? "true" : undefined}
               onClick={() => select(run.uid)} aria-label={`Run ${formatInstant(run.started_at)}, ${outcome(run)}, ${run.uid}`}><span className="mt-runs__item-content">
               <span className="mt-runs__status" data-outcome={outcome(run)} aria-hidden="true" />
               <time dateTime={run.started_at || undefined}>{shortRunTime(run.started_at)}</time>
-              <span className="mt-runs__source">{run.updater_label || run.table_update_uid || "Update"}</span>
+              <span className="mt-runs__source">{updater}</span>
               <span className="mt-runs__duration">{formatDuration(run.duration_seconds)}</span>
-            </span></Button></li>)}</ol>
+            </span></Button></li>;
+          })}</ol>
             : filtered ? <StatePanel embedded title="No matching runs">Change or clear the filters.</StatePanel>
               : <StatePanel embedded title="No runs yet">No executions match this view.</StatePanel>}
           {page.count > PAGE_SIZE && <div className="mt-runs__pagination" role="group" aria-label="Run history pages">
@@ -169,7 +172,7 @@ function SelectedRun({ uid, tableUid, updateUid, historyRecord, attemptHref }: {
   const logs = useInvocationLogs(uid, graph ? scope : "attempt", level);
   return <RemoteContent state={remote} loading="Loading the selected run…">{run => {
     const updater = graph?.nodes.find(node => node.kind === "update" && node.uid === run.table_update_uid);
-    const updaterLabel = run.updater_label || (updater && pipelineNodeLabel(updater)) || historyRecord?.updater_label;
+    const updaterLabel = (updater && pipelineNodeLabel(updater)) || run.updater_label || historyRecord?.updater_label;
     const scopedNode = tableUid ? `table:${tableUid}` : updateUid ? `update:${updateUid}` : null;
     if ((updateUid && run.table_update_uid !== updateUid) || (scopedNode && graph && !graph.nodes.some(node => node.id === scopedNode))) {
       return <StatePanel embedded title="Run unavailable in this view">The selected run does not contain this resource under your current access. Select another run.</StatePanel>;
@@ -197,7 +200,7 @@ function SelectedInvocation({ uid, attemptHref }: { uid: string; attemptHref: At
     const anyRun = graph.nodes.find(node => node.kind === "update" && node.run_uid)?.run_uid;
     return <ApplicationPageStack>
       <ApplicationPageHeader className="mt-run-header" aria-label="Selected invocation summary" titleAs="h3" eyebrow="Invocation"
-        title={<span className="mt-run-header__title"><StateIcon state={graph.outcome ?? "unfinished"} size={20} />{headsLabel(graphHeads(graph).map(pipelineNodeLabel), graph.head_ids.length)}</span>}
+        title={<span className="mt-run-header__title"><StateIcon state={graph.outcome ?? "unfinished"} size={20} />{headsLabel(graphHeads(graph).map(node => node.label), graph.head_ids.length)}</span>}
         description={<span className="mt-run-header__facts">
           <Badge tone={tone(graph.outcome)}>{stateLabel(graph.outcome)}</Badge>
           <span className="mt-run-header__duration">{formatDuration(graph.duration_seconds)}</span>
@@ -235,7 +238,7 @@ function RunSummary({ run, updaterLabel, graph, scoped }: { run: UpdateRun; upda
   const invocation = run.invocation_uid || graph?.invocation_uid || null;
   const head = graph ? graph.head_ids.includes(`update:${run.table_update_uid}`) : Boolean(run.invocation_head);
   const role = !graph ? "Run attempt" : head ? graph.head_ids.length > 1 ? `Head · one of ${graph.head_ids.length} in its invocation` : "Head of its invocation"
-    : `Dependency · ${headsLabel(graphHeads(graph).map(pipelineNodeLabel), graph.head_ids.length)} invocation`;
+    : `Dependency · ${headsLabel(graphHeads(graph).map(node => node.label), graph.head_ids.length)} invocation`;
   const action = (label: string, path: string) => <Button variant="secondary" size="small" title={path} onClick={() => navigate(path)}>{label}</Button>;
   return <ApplicationPageHeader className="mt-run-header" aria-label="Selected run summary" titleAs="h3" eyebrow={role}
     title={<span className="mt-run-header__title"><StateIcon state={result} size={20} />{updaterLabel || run.table_update_uid || "Run"}</span>}
@@ -264,7 +267,7 @@ function InvocationSection({ graph, timeline, runUid, logs, hoveredLog, onHoverL
   const lineageId = useId();
   const attempts = timeline.rows.filter(row => row.node.run_uid).length;
   return <DetailSection title="Invocation" titleAs="h3"
-    description={[`${headsLabel(graphHeads(graph).map(pipelineNodeLabel), graph.head_ids.length)} invocation`, stateLabel(graph.outcome), formatDuration(graph.duration_seconds),
+    description={[`${headsLabel(graphHeads(graph).map(node => node.label), graph.head_ids.length)} invocation`, stateLabel(graph.outcome), formatDuration(graph.duration_seconds),
       `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`, `started ${formatInstant(graph.started_at)}`].join(" · ")}
     actions={<Button size="small" variant={lineage ? "secondary" : "ghost"} aria-expanded={lineage} aria-controls={lineageId}
       onClick={() => setLineage(value => !value)}><Network size={16} aria-hidden="true" />Lineage graph</Button>}>

@@ -9,6 +9,7 @@ const code = ts.transpileModule(source, { compilerOptions: {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
 } }).outputText.replaceAll('"./apiContract"', JSON.stringify(new URL("../src/apiContract.ts", import.meta.url).href))
   .replaceAll('"./inFlightReads"', JSON.stringify(new URL("../src/inFlightReads.ts", import.meta.url).href))
+  .replaceAll('"./updatePipeline"', JSON.stringify(new URL("../src/updatePipeline.ts", import.meta.url).href))
   .replaceAll('"@dev-mainsequence/command-center-sdk/embed"', JSON.stringify(import.meta.resolve("@dev-mainsequence/command-center-sdk/embed")));
 const { metaTablesApi: api, setHostedMetaTablesTransport: setTransport, onRuntimeChanged } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
