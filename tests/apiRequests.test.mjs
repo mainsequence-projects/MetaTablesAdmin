@@ -429,7 +429,7 @@ test("selected Run detail preserves its own identity, timing and outcome indepen
   assert.equal(calls[0].path, "/table-update-runs/selected-attempt/");
   calls[0].respond({ uid: "selected-attempt", invocation_uid: "its-invocation", invocation_head: false, table_update_uid: "prices",
     update_time_start: "2026-10-01T09:08:52.880Z", update_time_end: "2026-10-01T09:08:53.532Z",
-    error_on_update: false, outcome: "succeeded", trace_id: "shared-trace" });
+    error_on_update: false, outcome: "succeeded", execution_uid: "shared-execution" });
   const selected = await pending;
   assert.equal(selected.uid, "selected-attempt");
   assert.equal(selected.invocation_uid, "its-invocation");

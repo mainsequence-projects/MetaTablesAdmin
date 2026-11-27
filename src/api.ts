@@ -218,6 +218,9 @@ export type UpdateRun = {
   ended_at?: string | null;
   duration_seconds?: number | null;
   result?: string | null;
+  /** The runner's execution UUID, shared by every node of one execution (MetaTables ADR 0034). */
+  execution_uid?: string | null;
+  /** The platform trace of the request that started the run. */
   trace_id?: string | null;
   actor_uid?: string | null;
 };

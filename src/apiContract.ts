@@ -186,7 +186,7 @@ export function apiErrorDetail(detail: unknown): string | null {
 /** Adapt the catalog's run history without inventing an update-specific route. */
 export function updateRunRecord(row: {
   uid: string; update_time_start: string; update_time_end?: string | null;
-  error_on_update: boolean; trace_id?: string | null; updated_by_user_uid?: string | null;
+  error_on_update: boolean; execution_uid?: string | null; trace_id?: string | null; updated_by_user_uid?: string | null;
   invocation_uid?: string | null; invocation_head?: boolean; table_update_uid?: string; updater_label?: string;
   update_hash?: string;
   graph_availability?: string; outcome?: string; job_run_uid?: string | null;
@@ -198,7 +198,7 @@ export function updateRunRecord(row: {
     invocation_uid: row.invocation_uid, invocation_head: Boolean(row.invocation_head),
     table_update_uid: row.table_update_uid, updater_label: row.updater_label, update_hash: row.update_hash,
     graph_availability: row.graph_availability, outcome: row.outcome, job_run_uid: row.job_run_uid,
-    trace_id: row.trace_id, actor_uid: row.updated_by_user_uid };
+    execution_uid: row.execution_uid, trace_id: row.trace_id, actor_uid: row.updated_by_user_uid };
 }
 
 /** Whether the API's admitted User is the one Command Center says is signed in; null when there is no host to compare. */

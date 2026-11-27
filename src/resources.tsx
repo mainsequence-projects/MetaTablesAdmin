@@ -180,6 +180,7 @@ export function defineUpdateRunsResource(uid: string) {
       { id: "ended", header: "Ended", importance: "secondary", renderCell: run => formatDate(run.ended_at) },
       { id: "duration", header: "Duration", importance: "secondary", renderCell: run => run.duration_seconds == null ? "Not available" : `${run.duration_seconds.toFixed(1)}s` },
       { id: "result", header: "Result", importance: "secondary", renderCell: run => <ResourceStatusCell label={display(run.result)} tone={run.result?.toLowerCase() === "success" ? "success" : run.result?.toLowerCase() === "error" ? "danger" : "neutral"} /> },
+      { id: "execution", header: "Execution", importance: "tertiary", renderCell: run => display(run.execution_uid) },
       { id: "trace", header: "Trace", importance: "tertiary", renderCell: run => display(run.trace_id) },
       { id: "actor", header: "Actor", importance: "tertiary", renderCell: run => display(run.actor_uid) },
     ],
