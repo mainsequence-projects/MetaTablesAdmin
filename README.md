@@ -291,6 +291,12 @@ gradients and text in navigation masks.
 The platform supplies the exact trusted host origin as `VITE_COMMAND_CENTER_ORIGIN`
 and sets the gateway's iframe CSP. That variable is platform-reserved; do not
 configure it in frontend environment files or the release's build environment.
+The value is fixed at build time, from the platform's `COMMAND_CENTER_TRUSTED_ORIGIN`.
+A site opened by a different Command Center origin never connects, so the Admin
+compares the trusted origin with its real parent (`location.ancestorOrigins`) and names
+both when they differ. Correct the platform setting, then redeploy the site. Where the
+browser does not report the parent, the 10-second handshake timeout names the trusted
+origin instead.
 
 The child waits for the SDK's validated iframe context, inherits every host theme
 update, and sends MetaTables requests through delegated `fetchFastApi`. Changing

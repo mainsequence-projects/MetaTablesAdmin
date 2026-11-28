@@ -25,6 +25,7 @@ import { SecurityPage } from "./pages/SecurityPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { CallerIdentity } from "./CallerIdentity";
 import { DataSourceConfigurationError, RuntimeContextProvider, useRuntimeContext } from "./runtimeContext";
+import { embedOriginMismatch } from "./embedOrigin";
 
 type PageResource = Resource;
 type RuntimeState = { status: "loading" | "ready" | "error"; message: string; generation: number };
@@ -64,6 +65,11 @@ function useMetaTablesRuntime(): RuntimeState & { host: HostConnection } {
       setState({ status: "error", message: "This site is not bound to a deployed MetaTables API release yet.", generation: 0 });
       return;
     }
+    const mismatch = embedOriginMismatch(hostOrigin, window.location.ancestorOrigins);
+    if (mismatch) {
+      setState({ status: "error", message: mismatch, generation: 0 });
+      return;
+    }
     let receivedContext = false;
     const client = createStaticSiteIframeClient({
       channel: "mainsequence.metatables-admin",
@@ -87,7 +93,7 @@ function useMetaTablesRuntime(): RuntimeState & { host: HostConnection } {
     const handleMessage = (event: MessageEvent<unknown>) => client.handleMessage(event);
     window.addEventListener("message", handleMessage);
     const timeout = window.setTimeout(() => {
-      if (!receivedContext) setState({ status: "error", message: "Command Center did not initialize this embed.", generation: 0 });
+      if (!receivedContext) setState({ status: "error", message: `Command Center at ${hostOrigin} did not initialize this embed.`, generation: 0 });
     }, 10000);
     client.announceReady();
     return () => {
