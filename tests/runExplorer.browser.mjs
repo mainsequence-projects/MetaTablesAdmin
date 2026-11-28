@@ -14,7 +14,8 @@ const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host',
 });
 const table = '8531c8a0-350c-4045-bcc8-a78d081da0b2';
 const at = (day, seconds) => new Date(Date.parse(`${day}T09:00:00Z`) + seconds * 1000).toISOString();
-// old-run: RecordedPrices (child-run) succeeded, FxRates failed, so the DailyReturns root was blocked.
+// Invocations recorded before MetaTables ADR 0031 carry their head run's uid, and that run spans its dependencies.
+// old-run: RecordedPrices (child-run) succeeded, FxRates failed, so the DailyReturns head was blocked.
 const records = {
   'new-run': { root: 'new-run', update: 'returns', label: 'DailyReturns', day: '2026-09-30', start: 0, end: 3, failed: false },
   'old-run': { root: 'old-run', update: 'returns', label: 'DailyReturns', day: '2026-09-29', start: 0, end: 3, failed: true },
@@ -24,16 +25,16 @@ const records = {
 };
 const run = uid => {
   const record = records[uid];
-  return { uid, root_run_uid: record.root, table_update_uid: record.update, updater_label: record.label,
+  return { uid, invocation_uid: record.root, invocation_head: record.root === uid, table_update_uid: record.update, updater_label: record.label,
     update_time_start: at(record.day, record.start), update_time_end: at(record.day, record.end),
     error_on_update: record.failed, outcome: record.failed ? 'failed' : 'succeeded', graph_availability: record.root ? 'available' : 'unavailable' };
 };
 const graph = uid => {
   const root = records[uid].root;
-  if (!root) return { availability: 'unavailable', run_uid: uid, root_run_uid: null, nodes: [], edges: [], root_id: '', partial: false };
+  if (!root) return { availability: 'unavailable', run_uid: uid, invocation_uid: null, nodes: [], edges: [], head_ids: [], partial: false };
   const { day } = records[root], failed = root === 'old-run';
   const update = (id, label, output, fields) => ({ id: `update:${id}`, uid: id, kind: 'update', label, namespace: 'tutorial', output_table_uid: output, status: fields.state, ...fields });
-  return { availability: 'available', run_uid: uid, root_run_uid: root, root_update_uid: 'returns', root_id: 'update:returns',
+  return { availability: 'available', run_uid: uid, invocation_uid: root, head_update_uids: ['returns'], head_ids: ['update:returns'],
     selected_node_id: `update:${records[uid].update}`, started_at: at(day, 0), ended_at: at(day, 3), duration_seconds: 3,
     outcome: failed ? 'failed' : 'succeeded', partial: false,
     nodes: [
@@ -55,7 +56,62 @@ const graph = uid => {
       { source: 'update:returns', target: 'table:output', kind: 'writes' },
     ] };
 };
+// One invocation of two heads that share RecordedPrices. FxRates failed, so the DailyReturns head was
+// blocked and never ran; OtherReturns needs only the prices and succeeded.
+const multi = (() => {
+  const day = '2026-10-01';
+  const update = (id, label, output, fields) => ({ id: `update:${id}`, uid: id, kind: 'update', label, namespace: 'tutorial', output_table_uid: output, status: fields.state, ...fields });
+  return { availability: 'available', run_uid: null, invocation_uid: 'multi', head_update_uids: ['other', 'returns'], head_ids: ['update:other', 'update:returns'],
+    selected_node_id: null, started_at: at(day, 0), ended_at: at(day, 3), duration_seconds: 3, outcome: 'failed', partial: false,
+    nodes: [
+      { id: `table:${table}`, uid: table, kind: 'time_index_table', label: 'daily_close' },
+      { id: 'table:fx', uid: 'fx', kind: 'time_index_table', label: 'fx_rates' },
+      { id: 'table:output', uid: 'output', kind: 'time_index_table', label: 'daily_return' },
+      update('prices', 'RecordedPrices', table, { state: 'succeeded', run_uid: 'multi-prices', attempt_started_at: at(day, 0), attempt_ended_at: at(day, 1), started_at: at(day, 0), ended_at: at(day, 1) }),
+      update('fx', 'FxRates', 'fx', { state: 'failed', reason: 'calculation_failed', run_uid: 'multi-fx', attempt_started_at: at(day, 1), attempt_ended_at: at(day, 2), started_at: at(day, 1), ended_at: at(day, 2) }),
+      update('returns', 'DailyReturns', 'output', { state: 'blocked', reason: 'dependency_failed', run_uid: null, attempt_started_at: null, attempt_ended_at: null, started_at: null, ended_at: at(day, 2) }),
+      update('other', 'OtherReturns', 'output', { state: 'succeeded', run_uid: 'multi-other', attempt_started_at: at(day, 2), attempt_ended_at: at(day, 3), started_at: at(day, 2), ended_at: at(day, 3) }),
+    ], edges: [
+      { source: 'update:prices', target: `table:${table}`, kind: 'writes' },
+      { source: 'update:fx', target: 'table:fx', kind: 'writes' },
+      { source: 'update:prices', target: 'update:returns', kind: 'depends_on' },
+      { source: 'update:fx', target: 'update:returns', kind: 'depends_on' },
+      { source: 'update:prices', target: 'update:other', kind: 'depends_on' },
+      { source: 'update:returns', target: 'table:output', kind: 'writes' },
+      { source: 'update:other', target: 'table:output', kind: 'writes' },
+    ] };
+})();
+const multiRuns = { 'multi-prices': 'prices', 'multi-fx': 'fx', 'multi-other': 'other' };
+// Two heads of one class, as when one updater runs with two configurations. Each writes its own table.
+const alike = (() => {
+  const day = '2026-10-02';
+  const update = (id, label, hash, output, second) => ({ id: `update:${id}`, uid: id, kind: 'update', label, update_hash: hash, output_table_uid: output, state: 'succeeded', status: 'succeeded',
+    run_uid: `alike-${id}`, attempt_started_at: at(day, second), attempt_ended_at: at(day, second + 1), started_at: at(day, second), ended_at: at(day, second + 1) });
+  return { availability: 'available', run_uid: null, invocation_uid: 'alike', head_update_uids: ['growth', 'income'], head_ids: ['update:growth', 'update:income'],
+    selected_node_id: null, started_at: at(day, 0), ended_at: at(day, 3), duration_seconds: 3, outcome: 'succeeded', partial: false,
+    nodes: [
+      { id: `table:${table}`, uid: table, kind: 'time_index_table', label: 'daily_close' },
+      { id: 'table:growth', uid: 'growth-weights', kind: 'time_index_table', label: 'growth_weights' },
+      { id: 'table:income', uid: 'income-weights', kind: 'time_index_table', label: 'income_weights' },
+      update('prices', 'RecordedPrices', 'recordedprices_0c9d1e2f3a', table, 0),
+      update('growth', 'Rebalance', 'rebalance_3fa2c1d09e', 'growth-weights', 1),
+      update('income', 'Rebalance', 'rebalance_77b0e4aa12', 'income-weights', 2),
+    ], edges: [
+      { source: 'update:prices', target: `table:${table}`, kind: 'writes' },
+      { source: 'update:prices', target: 'update:growth', kind: 'depends_on' },
+      { source: 'update:prices', target: 'update:income', kind: 'depends_on' },
+      { source: 'update:growth', target: 'table:growth', kind: 'writes' },
+      { source: 'update:income', target: 'table:income', kind: 'writes' },
+    ] };
+})();
+const invocationRow = { uid: 'multi', started_at: multi.started_at, ended_at: multi.ended_at, duration_seconds: 3, outcome: 'failed', job_run_uid: null,
+  head_count: 2, node_count: 4, heads: [{ update_uid: 'other', label: 'OtherReturns', state: 'succeeded', run_uid: 'multi-other' },
+    { update_uid: 'returns', label: 'DailyReturns', state: 'blocked', run_uid: null }] };
 const logs = (uid, params) => {
+  if (uid.startsWith('alike')) return { rows: [], availability: 'available', next_cursor: null, truncated: false, run_statuses: {}, start_time: at('2026-10-02', -3600), end_time: at('2026-10-02', 3600) };
+  if (uid in multiRuns) return { rows: Object.keys(multiRuns).map((runUid, index) => ({ uid: `log-${runUid}`, run_uid: runUid, timestamp: at('2026-10-01', 0.1 + index),
+    level: runUid === 'multi-fx' ? 'error' : 'info', event: 'example', message: `Captured log from ${runUid}`, source: 'test', context: {} })),
+    availability: 'available', next_cursor: null, truncated: false, run_statuses: {}, start_time: at('2026-10-01', -3600), end_time: at('2026-10-01', 3600) };
   const saved = graph(uid), day = records[records[uid].root ?? uid].day;
   const attempts = saved.availability === 'available' ? saved.nodes.filter(node => node.run_uid).map(node => [node.run_uid, node]) : [[uid, { state: 'succeeded' }]];
   const rows = attempts.map(([runUid, node], index) => ({ uid: `log-${runUid}`, run_uid: runUid, timestamp: at(day, 0.1 + index * 0.6),
@@ -84,11 +140,17 @@ try {
     if (path.endsWith('/runtime-context/')) result = { is_admin: true, user_uid: 'user', local_mode: true, local_mode_available: true,
       data_source: { uid: 'source', display_name: 'Local', class_type: 'sqlite', status: 'AVAILABLE', storage_access_mode: 'read_write' }, data_source_error: null,
       bootstrap: { active: true }, dialect: 'sqlite', paramstyle: 'named', default_schema: 'public' };
+    else if (path.endsWith('/update-invocations/multi/graph/')) result = multi;
+    else if (path.endsWith('/update-invocations/alike/graph/')) result = alike;
+    else if (/\/update-invocations\/.+\/graph\/$/.test(path)) result = { ...graph(path.split('/').at(-3)), run_uid: null, selected_node_id: null };
+    else if (path.endsWith('/update-invocations/')) result = { count: 1, results: [invocationRow] };
     else if (/\/table-update-runs\/.+\/graph\/$/.test(path)) {
       const uid = path.split('/').at(-3);
       if (uid === 'old-run') await new Promise(resolve => setTimeout(resolve, 100));
-      result = graph(uid);
+      result = uid in multiRuns ? { ...multi, run_uid: uid, selected_node_id: `update:${multiRuns[uid]}` } : graph(uid);
     } else if (/\/table-update-runs\/.+\/invocation-logs\/$/.test(path)) result = logs(path.split('/').at(-3), url.searchParams);
+    else if (path.endsWith('/table-update-runs/multi-other/')) result = { uid: 'multi-other', invocation_uid: 'multi', invocation_head: true, table_update_uid: 'other',
+      updater_label: 'OtherReturns', update_time_start: at('2026-10-01', 2), update_time_end: at('2026-10-01', 3), error_on_update: false, outcome: 'succeeded', graph_availability: 'available' };
     else if (/\/table-update-runs\/[^/]+\/$/.test(path)) result = run(path.split('/').at(-2));
     else if (path.endsWith('/table-update-runs/')) result = { count: 26, results: url.searchParams.get('offset') === '25' ? [run('legacy-run')]
       : url.searchParams.get('table_update_uid') === 'prices' ? [run('child-run')] : [run('new-run'), run('old-run'), run('child-run')] };
@@ -106,7 +168,7 @@ try {
   const selectRun = uid => page.getByRole('button', { name: new RegExp(`, ${uid}$`) });
   const scope = name => page.getByRole('group', { name: 'Log scope' }).getByRole('button', { name, exact: true });
 
-  // Table history: the selected root reads as dependencies first on one clock.
+  // Table history: the selected head reads as dependencies first on one clock.
   await page.goto(`${origin}/time-index-meta-tables/${table}?tab=updates`);
   await timeline.waitFor();
   assert.match(page.url(), /tab=updates/);
@@ -116,7 +178,7 @@ try {
   assert.equal(await row('DailyReturns').getAttribute('data-current'), 'true');
   assert.equal(await row('RecordedPrices').locator('.mt-timeline__meta').innerText(), '→ daily_close');
   assert.equal(await row('DailyReturns').locator('.mt-timeline__calculation').count(), 1);
-  assert.equal(await row('DailyReturns').locator('.mt-timeline__wait').count(), 1, 'the root waits for its last dependency');
+  assert.equal(await row('DailyReturns').locator('.mt-timeline__wait').count(), 1, 'the head waits for its last dependency');
   assert.equal(await row('DailyReturns').locator('.mt-timeline__duration').innerText(), '3.00s');
   assert.deepEqual(await timeline.locator('.mt-timeline__axis span[style]').allInnerTexts(), ['0s', '1s', '2s', '3s']);
   assert.equal(await page.getByRole('link', { name: /^RecordedPrices,/ }).getAttribute('href'), `/time-index-meta-tables/${table}?tab=updates&run=new-run-prices`);
@@ -127,7 +189,7 @@ try {
   assert.equal(await page.locator('.mt-runs__list > li[data-child]').count(), 1, 'child-run is indented under old-run');
   assert.equal(await page.locator('.mt-runs__list > li').nth(2).locator('.mt-runs__source').innerText(), 'RecordedPrices');
   await summary.getByRole('heading', { name: 'DailyReturns', exact: true }).waitFor();
-  assert.match(await summary.innerText(), /Root attempt/i);
+  assert.match(await summary.innerText(), /Head of its invocation/i);
 
   // One invocation-wide stream marks each attempt, and narrows to the selected record.
   await logList.getByText('Captured log from new-run-prices', { exact: true }).waitFor();
@@ -153,7 +215,7 @@ try {
   await page.getByRole('button', { name: 'Show history', exact: true }).click();
   assert.equal(await selectRun('new-run').getAttribute('aria-current'), 'true');
 
-  // A failed dependency blocks the root: the failure, its error tick and the block stay distinct.
+  // A failed dependency blocks the head: the failure, its error tick and the block stay distinct.
   const identity = uid => summary.locator('.mt-run-header__uid', { hasText: new RegExp(`Run ${uid}$`) });
   await selectRun('old-run').click();
   await identity('old-run').waitFor();
@@ -195,7 +257,7 @@ try {
   await timeline.waitFor();
   assert.equal(await rows.count(), 3);
   assert.equal(await summary.getByRole('button', { name: 'Open updater', exact: true }).getAttribute('title'), '/data-updates/returns');
-  assert.equal(await summary.getByText('Parent execution', { exact: true }).count(), 0, 'a root run has no self-parent link');
+  assert.equal(await summary.getByRole('button', { name: 'Invocation', exact: true }).getAttribute('title'), '/runs?invocation=old-run', 'every run of an invocation opens it');
   assert.equal(await page.getByRole('link', { name: /^RecordedPrices,/ }).getAttribute('href'), '/runs/child-run');
   // Filters head the history rail they narrow, and every choice is kept in the URL.
   const filterBar = page.getByRole('group', { name: 'Run filters' });
@@ -205,25 +267,28 @@ try {
   assert.equal(await page.getByRole('heading', { name: 'Run history', exact: true }).count(), 0, 'one page heading, not a second history heading');
   const filterResponse = predicate => page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/table-update-runs/') && predicate(url.searchParams);
+    return (url.pathname.endsWith('/table-update-runs/') || url.pathname.endsWith('/update-invocations/')) && predicate(url.searchParams, url.pathname);
   });
   await Promise.all([filterResponse(params => params.get('outcome') === 'failed'),
     filterBar.getByRole('group', { name: 'Outcome' }).getByRole('button', { name: 'Failed', exact: true }).click()]);
   assert.equal(await filterBar.getByRole('button', { name: 'Failed', exact: true }).getAttribute('aria-pressed'), 'true');
-  await Promise.all([filterResponse(params => params.get('root_only') === 'true'), filterBar.getByRole('button', { name: 'Root invocations only' }).click()]);
+  // Invocations lists one row per invocation, named by its heads; the same filters narrow it.
+  await Promise.all([filterResponse((params, path) => path.endsWith('/update-invocations/') && params.get('outcome') === 'failed'),
+    filterBar.getByRole('button', { name: 'Invocations', exact: true }).click()]);
+  await page.getByRole('list', { name: 'Invocations' }).getByText('OtherReturns + 1 more', { exact: true }).waitFor();
   await filterBar.locator('button[aria-label="Started"]').click();
   await Promise.all([filterResponse(params => params.has('start_time') && !params.has('end_time')),
     page.getByRole('option', { name: 'Last 24 hours', exact: true }).click()]);
   assert.match(page.url(), /outcome=failed/);
-  assert.match(page.url(), /root_only=true/);
+  assert.match(page.url(), /view=invocations/);
   assert.match(page.url(), /since=24h/);
   assert.equal(await filterBar.getByLabel('From (local time)').count(), 0, 'a relative range needs no date fields');
   await filterBar.locator('button[aria-label="Started"]').click();
   await page.getByRole('option', { name: 'Custom range', exact: true }).click();
   await filterBar.getByLabel('From (local time)').waitFor();
-  await Promise.all([filterResponse(params => !params.has('outcome') && !params.has('root_only') && !params.has('start_time')),
+  await Promise.all([filterResponse((params, path) => path.endsWith('/table-update-runs/') && !params.has('outcome') && !params.has('start_time')),
     filterBar.getByRole('button', { name: 'Clear 3 filters', exact: true }).click()]);
-  assert.doesNotMatch(page.url(), /outcome=|root_only=|since=/);
+  assert.doesNotMatch(page.url(), /outcome=|view=|since=/);
   assert.match(page.url(), /\/runs\/old-run$/, 'clearing filters keeps the selected run');
   await page.goto(`${origin}/data-updates/prices?tab=historical-updates`);
   await timeline.waitFor();
@@ -231,7 +296,7 @@ try {
   const assertChildSummary = async (scoped = true) => {
     await summary.getByRole('heading', { name: 'RecordedPrices', exact: true }).waitFor();
     const text = await summary.innerText();
-    assert.match(text, /Dependency attempt · DailyReturns invocation/i);
+    assert.match(text, /Dependency · DailyReturns invocation/i);
     assert.match(text, /Succeeded/);
     assert.doesNotMatch(text, /Failed|3\.00s/);
     assert.match(text, /0\.65s/);
@@ -242,23 +307,67 @@ try {
     else assert.equal(await summary.getByRole('button', { name: 'Run permalink' }).count(), 0, 'the Runs URL is already the permalink');
     assert.equal(await summary.getByRole('button', { name: 'All runs of this updater' }).getAttribute('title'), '/runs?updater=prices');
     assert.equal(await summary.getByRole('button', { name: 'Output: daily_close' }).getAttribute('title'), `/time-index-meta-tables/${table}`);
-    assert.equal(await summary.getByRole('button', { name: 'Parent execution', exact: true }).getAttribute('title'), '/runs/old-run');
+    assert.equal(await summary.getByRole('button', { name: 'Invocation', exact: true }).getAttribute('title'), '/runs?invocation=old-run');
   };
   await assertChildSummary();
   assert.equal(await row('RecordedPrices').getAttribute('data-current'), 'true');
   assert.equal(await page.getByRole('link', { name: /^DailyReturns,/ }).getAttribute('href'), '/runs/old-run', 'another updater opens in Runs');
-  // The lineage graph is on demand and labels the selected record, not the invocation root.
+  // The lineage graph is on demand: it marks the invocation's head and labels the selected record.
   await page.getByRole('button', { name: 'Lineage graph', exact: true }).click();
   const canvas = page.locator('[aria-label="Historical run graph"]');
   await canvas.waitFor();
   assert.equal(await canvas.locator('.react-flow__node').count(), 6);
   assert.match(await canvas.locator('[data-id="update:prices"]').innerText(), /This update/);
   assert.doesNotMatch(await canvas.locator('[data-id="update:returns"]').innerText(), /This update/);
+  assert.match(await canvas.locator('[data-id="update:returns"]').innerText(), /Head/);
+  assert.doesNotMatch(await canvas.locator('[data-id="update:prices"]').innerText(), /Head/);
   await assertChildSummary();
-  await summary.getByRole('button', { name: 'Parent execution', exact: true }).click();
-  await page.waitForURL(/\/runs\/old-run$/);
-  await summary.getByRole('heading', { name: 'DailyReturns', exact: true }).waitFor();
-  assert.match(await summary.innerText(), /Failed/);
+  // The invocation opens by its own uid, with no run selected.
+  const invocationSummary = page.locator('[aria-label="Selected invocation summary"]');
+  await summary.getByRole('button', { name: 'Invocation', exact: true }).click();
+  await page.waitForURL(/\/runs\?invocation=old-run$/);
+  await invocationSummary.getByRole('heading', { name: 'DailyReturns', exact: true }).waitFor();
+  assert.match(await invocationSummary.innerText(), /Failed/);
+  assert.equal(await summary.count(), 0);
+
+  // Several heads are one invocation and one graph, whichever way it is opened.
+  await page.goto(`${origin}/runs?view=invocations`);
+  await page.waitForURL(/invocation=multi/);
+  await invocationSummary.getByRole('heading', { name: 'OtherReturns + 1 more', exact: true }).waitFor();
+  assert.match(await invocationSummary.innerText(), /Failed[\s\S]*Invocation multi/);
+  await timeline.waitFor();
+  assert.deepEqual((await rows.locator('.mt-timeline__label').allInnerTexts()).sort(), ['DailyReturns', 'FxRates', 'OtherReturns', 'RecordedPrices']);
+  assert.equal(await timeline.locator('.mt-timeline__row[data-current="true"]').count(), 0, 'no run is singled out');
+  assert.equal(await row('DailyReturns').getAttribute('data-state'), 'blocked');
+  assert.equal(await row('OtherReturns').getAttribute('data-state'), 'succeeded');
+  await logList.getByText('Captured log from multi-other', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('group', { name: 'Log scope' }).count(), 0, 'with no run selected the stream is the invocation');
+  await page.getByRole('button', { name: 'Lineage graph', exact: true }).click();
+  await canvas.waitFor();
+  assert.equal(await canvas.locator('.react-flow__node').count(), 7, 'the whole graph: four updates and three tables');
+  for (const head of ['returns', 'other']) assert.match(await canvas.locator(`[data-id="update:${head}"]`).innerText(), /Head/);
+  for (const inner of ['prices', 'fx']) assert.doesNotMatch(await canvas.locator(`[data-id="update:${inner}"]`).innerText(), /Head/);
+  assert.equal(await canvas.getByText(/This update/).count(), 0);
+  // Opened from one head's run, it is the same graph with that head selected.
+  await page.goto(`${origin}/runs/multi-other`);
+  await summary.getByRole('heading', { name: 'OtherReturns', exact: true }).waitFor();
+  assert.match(await summary.innerText(), /Head · one of 2 in its invocation/i);
+  assert.equal(await rows.count(), 4);
+  assert.equal(await row('OtherReturns').getAttribute('data-current'), 'true');
+  await page.getByRole('button', { name: 'Lineage graph', exact: true }).click();
+  await canvas.waitFor();
+  assert.equal(await canvas.locator('.react-flow__node').count(), 7);
+  assert.match(await canvas.locator('[data-id="update:other"]').innerText(), /Head · This update/);
+  assert.match(await canvas.locator('[data-id="update:returns"]').innerText(), /Head/);
+  // Heads of one class are counted in the invocation's name and told apart by their hash everywhere else.
+  await page.goto(`${origin}/runs?invocation=alike`);
+  await invocationSummary.getByRole('heading', { name: 'Rebalance ×2', exact: true }).waitFor();
+  await timeline.waitFor();
+  assert.deepEqual((await rows.locator('.mt-timeline__label').allInnerTexts()).sort(), ['Rebalance · 3fa2c1', 'Rebalance · 77b0e4', 'RecordedPrices']);
+  await page.getByRole('button', { name: 'Lineage graph', exact: true }).click();
+  await canvas.waitFor();
+  assert.match(await canvas.locator('[data-id="update:growth"]').innerText(), /Rebalance · 3fa2c1[\s\S]*Head/);
+  assert.match(await canvas.locator('[data-id="update:income"]').innerText(), /Rebalance · 77b0e4[\s\S]*Head/);
   await page.goto(`${origin}/runs/child-run`);
   await timeline.waitFor();
   await assertChildSummary(false);

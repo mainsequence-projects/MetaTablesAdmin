@@ -5,9 +5,10 @@ import { axisLabel, formatDuration, formatOffset, runTimeline, timelineStep } fr
 const at = seconds => new Date(Date.UTC(2026, 9, 1, 9, 8, 52) + Math.round(seconds * 1000)).toISOString();
 const table = (id, label) => ({ id: `table:${id}`, uid: id, kind: "time_index_table", label: `tutorial__${label}`, namespace: "tutorial" });
 const update = (id, label, fields) => ({ id: `update:${id}`, uid: id, kind: "update", label, namespace: "tutorial", output_table_uid: id, ...fields });
-// The recorded tutorial invocation: DailyReturns ran RecordedPrices first.
+// The recorded tutorial invocation: DailyReturns ran RecordedPrices first. It was recorded
+// before MetaTables ADR 0031, when a head's attempt opened first and spanned its dependencies.
 const graph = (overrides = {}) => ({
-  availability: "available", run_uid: "prices-run", root_run_uid: "returns-run", root_id: "update:returns", partial: false,
+  availability: "available", run_uid: "prices-run", invocation_uid: "returns-run", head_ids: ["update:returns"], partial: false,
   started_at: at(0), ended_at: at(1.986),
   nodes: [
     table("prices", "daily_close"), table("returns", "daily_return"),
@@ -30,7 +31,7 @@ test("an invocation reads as dependency attempts first, on one clock with the de
   assert.deepEqual(prices.attempt, { start: 0.261, end: 0.912 });
   assert.deepEqual(prices.calculation, { start: 0.517, end: 0.912 });
   assert.equal(prices.wait, null);
-  // The root attempt opened first and calculated after RecordedPrices finished.
+  // The head's attempt opened first and calculated after RecordedPrices finished.
   assert.deepEqual(returns.attempt, { start: 0, end: 1.986 });
   assert.deepEqual(returns.wait, { start: 0.912, end: 1.33 });
   assert.equal(timeline.extent, 1.986);

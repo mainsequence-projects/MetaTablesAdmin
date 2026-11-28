@@ -14,18 +14,28 @@
 ## Runs and historical graphs
 
 **Runs** places timestamped attempts on the left and the selected Run on the right,
-with updater, outcome, start-time and root-only filters heading the history list. Dependency attempts are indented under
-their invocation's root. The header names the Run's updater, outcome, duration,
-start time and UID, and whether it is a root or dependency attempt; dependency
-attempts have a separate **Parent execution** action. Header actions and permalinks
-stay attached to the selected Run, including records with no captured graph.
+with updater, outcome and start-time filters heading the history list. An
+invocation is one run of a graph of updaters (MetaTables ADR 0031): its **heads**
+are the updaters nothing else in the graph depends on, and it can have several.
+Attempts of one invocation stay together, its heads first and its dependencies
+indented under them. **Invocations** lists one row per invocation, named by its
+heads ("RollingVolatility + 1 more"), from `/update-invocations/`. An updater is named
+by its class; updaters of one class shown together also show the start of their update
+hash ("Rebalance · 3fa2c1"), and an invocation counts heads of one class
+("Rebalance ×3"). The header names the
+Run's updater, outcome, duration, start time and UID, and whether it is a head or
+a dependency; **Invocation** opens the invocation by its own uid
+(`/runs?invocation={uid}`) with no run selected, which is how a head that never
+ran is reached. Header actions and permalinks stay attached to the selected Run,
+including records with no captured graph.
 `/runs/{run_uid}` preserves the selection. The table **Updates** tab and updater
 **Historical Updates** tab use the same view scoped to their resource, including
 dependency attempts. **Invocation** draws the saved graph as a timeline on the
 invocation's clock: one row per updater attempt with its attempt record,
 calculation, dependency wait and log events, colored from the active theme's
 status tokens. A row's name opens that attempt. **Lineage graph** opens the saved
-topology canvas on demand. **Logs** reads the whole invocation through
+topology canvas on demand. It always draws the whole graph of the invocation,
+whichever run was opened, and marks every head. **Logs** reads the whole invocation through
 `/table-update-runs/{run_uid}/invocation-logs/`, or only the selected attempt,
 with level filtering, refresh and load-more; hovering a line highlights its tick.
 **Hide history** gives the Run the full width while preserving selection and
@@ -252,8 +262,8 @@ feedback also stays flat.
 
 The table **Updates** tab reads paginated attempts from
 `/table-update-runs/?output_table_uid=...` and the selected attempt's saved graph
-from `/table-update-runs/{run_uid}/graph/`. Dependency attempts resolve to their
-root invocation with the corresponding node selected. Changing selection clears
+from `/table-update-runs/{run_uid}/graph/`. Every attempt resolves to its
+invocation's whole graph with the corresponding node selected. Changing selection clears
 the previous node and logs; refresh retains the selected invocation. On narrow
 screens, the run list stacks above the graph.
 
@@ -281,6 +291,12 @@ gradients and text in navigation masks.
 The platform supplies the exact trusted host origin as `VITE_COMMAND_CENTER_ORIGIN`
 and sets the gateway's iframe CSP. That variable is platform-reserved; do not
 configure it in frontend environment files or the release's build environment.
+The value is fixed at build time, from the platform's `COMMAND_CENTER_TRUSTED_ORIGIN`.
+A site opened by a different Command Center origin never connects, so the Admin
+compares the trusted origin with its real parent (`location.ancestorOrigins`) and names
+both when they differ. Correct the platform setting, then redeploy the site. Where the
+browser does not report the parent, the 10-second handshake timeout names the trusted
+origin instead.
 
 The child waits for the SDK's validated iframe context, inherits every host theme
 update, and sends MetaTables requests through delegated `fetchFastApi`. Changing

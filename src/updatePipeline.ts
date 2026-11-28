@@ -9,6 +9,8 @@ export type PipelineNode = {
   /** Saved run graphs from before a table could be in several namespaces name one. */
   namespace?: string | null;
   update_hash?: string;
+  /** Set by `withUpdaterNames` when another updater of the graph has the same label. */
+  name?: string;
   output_table_uid?: string;
   status?: string | null;
   last_update?: string | null;
@@ -23,9 +25,10 @@ export type PipelineNode = {
 };
 export type PipelineEdge = { source: string; target: string; kind: "reads" | "writes" | "depends_on" };
 export type UpdatePipeline = { root_id: string; nodes: PipelineNode[]; edges: PipelineEdge[] };
-export type HistoricalRunGraph = UpdatePipeline & {
-  availability: "available" | "unavailable"; root_run_uid: string | null; run_uid: string;
-  root_update_uid?: string; selected_node_id?: string; partial: boolean;
+/** An invocation's saved graph. It has heads, not one root: the nodes nothing else in it depends on. */
+export type HistoricalRunGraph = Omit<UpdatePipeline, "root_id"> & {
+  availability: "available" | "unavailable"; invocation_uid: string | null; run_uid: string | null;
+  head_ids: string[]; head_update_uids?: string[]; selected_node_id?: string | null; partial: boolean;
   started_at?: string; ended_at?: string | null; duration_seconds?: number | null;
   outcome?: string; job_run_uid?: string | null; version?: number;
 };
@@ -35,9 +38,44 @@ export type PipelineLane = { x: number; width: number; label: string; count: num
 
 /** Match the table detail's title; namespace and physical name remain in the inspector. */
 export function pipelineNodeLabel(node: PipelineNode) {
-  if (node.kind === "update") return node.label;
+  if (node.kind === "update") return node.name ?? node.label;
   const prefix = pipelineNodeNamespaces(node).map(name => `${name}__`).find(candidate => node.label.startsWith(candidate));
   return prefix ? node.label.slice(prefix.length) : node.label;
+}
+
+/** The start of an update hash's digest: enough to tell apart the updaters shown together. */
+export function shortUpdateHash(hash?: string | null) {
+  return hash ? hash.slice(hash.lastIndexOf("_") + 1).slice(0, 6) : "";
+}
+
+/**
+ * Names for updaters shown together, by uid. An updater's label is its class, so two
+ * configurations of one class read alike: those get their hash, "Rebalance · 3fa2c1".
+ */
+export function updaterNames(updaters: readonly { uid: string; label: string; update_hash?: string | null }[]) {
+  const uids = new Map<string, Set<string>>();
+  for (const item of updaters) uids.set(item.label, (uids.get(item.label) ?? new Set<string>()).add(item.uid));
+  return new Map(updaters.map(item => {
+    const short = uids.get(item.label)!.size > 1 ? shortUpdateHash(item.update_hash) : "";
+    return [item.uid, short ? `${item.label} · ${short}` : item.label] as const;
+  }));
+}
+
+/**
+ * An invocation is named by its heads: "DailyReturns", or "Volatility + 2 more".
+ * Heads of one class are counted, not repeated: "Rebalance ×3", "Rebalance ×2 + 1 more".
+ */
+export function headsLabel(labels: readonly string[], total = labels.length) {
+  if (!labels.length) return total ? `${total} ${total === 1 ? "head" : "heads"}` : "Invocation";
+  const alike = labels.filter(label => label === labels[0]).length;
+  const first = alike > 1 ? `${labels[0]} ×${alike}` : labels[0];
+  return total > alike ? `${first} + ${total - alike} more` : first;
+}
+
+/** A graph whose updaters of one class are told apart wherever a node is named. */
+export function withUpdaterNames<T extends { nodes: PipelineNode[] }>(graph: T): T {
+  const names = updaterNames(graph.nodes.filter(node => node.kind === "update"));
+  return { ...graph, nodes: graph.nodes.map(node => node.kind === "update" && names.get(node.uid) !== node.label ? { ...node, name: names.get(node.uid) } : node) };
 }
 
 export function pipelineNodeNamespaces(node: Pick<PipelineNode, "namespaces" | "namespace">): string[] {

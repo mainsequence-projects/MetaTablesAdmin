@@ -95,7 +95,10 @@ test("schema graph labels remain renderable when optional table names are missin
 
 test("catalog runs retain lifecycle, duration and actor without confusing execution with trace", () => {
   const row = updateRunRecord({ uid: "run", update_time_start: "2026-09-29T10:00:00Z",
-    update_time_end: "2026-09-29T10:00:03Z", error_on_update: false, trace_id: "execution", updated_by_user_uid: "user" });
+    update_time_end: "2026-09-29T10:00:03Z", error_on_update: false, execution_uid: "execution",
+    trace_id: "0af7651916cd43dd8448eb211c80319c", updated_by_user_uid: "user" });
+  assert.equal(row.execution_uid, "execution");
+  assert.equal(row.trace_id, "0af7651916cd43dd8448eb211c80319c");
   assert.equal(row.duration_seconds, 3);
   assert.equal(row.result, "success");
   assert.equal(row.actor_uid, "user");

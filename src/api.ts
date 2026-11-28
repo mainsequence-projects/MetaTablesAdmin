@@ -3,7 +3,7 @@ import type { EntitySummary } from "@dev-mainsequence/command-center-sdk/resourc
 import { StaticSiteFastApiCredentialError } from "@dev-mainsequence/command-center-sdk/embed";
 import { apiErrorDetail, schemaGraphRecord, tableQuery, tableRecord, updateRecord, updateRunRecord, type SchemaGraphApi, type TableApiRecord, type UpdateApiRecord } from "./apiContract";
 import { InFlightReads } from "./inFlightReads";
-import type { PipelineDirection, UpdatePipeline, HistoricalRunGraph } from "./updatePipeline";
+import { withUpdaterNames, type PipelineDirection, type UpdatePipeline, type HistoricalRunGraph } from "./updatePipeline";
 import type { AccessMapPayload } from "./accessMap";
 
 export type Page<T> = {
@@ -188,11 +188,29 @@ export type DataUpdateDetail = DataUpdateRecord & {
   last_actor_uid?: string | null;
   configuration?: Record<string, unknown> | null;
 };
+/** One run of a graph of updaters (MetaTables ADR 0031): its timing, outcome and heads. */
+export type UpdateInvocation = {
+  uid: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+  duration_seconds?: number | null;
+  outcome?: string;
+  job_run_uid?: string | null;
+  /** The heads the caller can read; `head_count` counts them all. */
+  heads: { update_uid: string; label: string; update_hash?: string; state: string; run_uid: string | null }[];
+  head_count: number;
+  node_count: number;
+};
 export type UpdateRun = {
   uid: string;
-  root_run_uid?: string | null;
+  /** The invocation this execution is a node of; none for history without a saved graph. */
+  invocation_uid?: string | null;
+  /** Whether its node is a head of that invocation: nothing else in the graph depends on it. */
+  invocation_head?: boolean;
   table_update_uid?: string;
   updater_label?: string;
+  /** Tells apart two updaters of one class, which share `updater_label`. */
+  update_hash?: string;
   graph_availability?: string;
   outcome?: string;
   job_run_uid?: string | null;
@@ -200,6 +218,9 @@ export type UpdateRun = {
   ended_at?: string | null;
   duration_seconds?: number | null;
   result?: string | null;
+  /** The runner's execution UUID, shared by every node of one execution (MetaTables ADR 0034). */
+  execution_uid?: string | null;
+  /** The platform trace of the request that started the run. */
   trace_id?: string | null;
   actor_uid?: string | null;
 };
@@ -638,7 +659,7 @@ export const metaTablesApi = {
   tableSchemaGraph: (uid: string, depth: number, incoming: boolean, signal?: AbortSignal) => request<SchemaGraphApi>("GET", `meta-tables/${encodeURIComponent(uid)}/schema-graph`, { query: { depth, include_incoming: incoming }, signal }),
   tableStats: (uid: string, signal?: AbortSignal) => request<Record<string, unknown>>("GET", `meta-tables/${encodeURIComponent(uid)}/stats`, { signal }),
   tableUpdates: async (uid: string, offset: number, signal?: AbortSignal, limit = 25) => mapPage(page<UpdateApiRecord>(await request("GET", "time-index-table-updates/", { query: { output_table__uid: uid, limit, offset }, signal })), updateRecord),
-  tableUpdatePipeline: (uid: string, signal?: AbortSignal, options: { direction?: PipelineDirection; updateUid?: string } = {}) => request<UpdatePipeline>("GET", `meta-tables/${encodeURIComponent(uid)}/update-graph/`, { query: { direction: options.direction, update_uid: options.updateUid }, signal }),
+  tableUpdatePipeline: async (uid: string, signal?: AbortSignal, options: { direction?: PipelineDirection; updateUid?: string } = {}) => withUpdaterNames(await request<UpdatePipeline>("GET", `meta-tables/${encodeURIComponent(uid)}/update-graph/`, { query: { direction: options.direction, update_uid: options.updateUid }, signal })),
   timescalePolicies: (uid: string, signal?: AbortSignal) => request<TimescaleTablePolicies>("GET", `meta-tables/${encodeURIComponent(uid)}/timescale-policies/`, { signal }),
   saveTimescalePolicies: (uid: string, body: TimescalePoliciesUpdate) => request<TimescaleTablePolicies>("PUT", `meta-tables/${encodeURIComponent(uid)}/timescale-policies/`, { body }),
   securityResources: (search: string, offset: number, signal?: AbortSignal) => request<{ tables: Principal[]; namespaces: Principal[] }>("GET", "security/resources/", { query: { search, offset }, signal }),
@@ -661,7 +682,10 @@ export const metaTablesApi = {
   tableRuns: async (uid: string, offset: number, signal?: AbortSignal, limit = 25) => mapPage(page<Parameters<typeof updateRunRecord>[0]>(await request("GET", "table-update-runs/", { query: { output_table_uid: uid, limit, offset }, signal })), updateRunRecord),
   listRuns: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => mapPage(page<Parameters<typeof updateRunRecord>[0]>(await request("GET", "table-update-runs/", { query, signal })), updateRunRecord),
   run: async (uid: string, signal?: AbortSignal) => updateRunRecord(await request<Parameters<typeof updateRunRecord>[0]>("GET", `table-update-runs/${encodeURIComponent(uid)}/`, { signal })),
-  runGraph: (uid: string, signal?: AbortSignal) => request<HistoricalRunGraph>("GET", `table-update-runs/${encodeURIComponent(uid)}/graph/`, { signal }),
+  runGraph: async (uid: string, signal?: AbortSignal) => withUpdaterNames(await request<HistoricalRunGraph>("GET", `table-update-runs/${encodeURIComponent(uid)}/graph/`, { signal })),
+  listInvocations: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => page<UpdateInvocation>(await request("GET", "update-invocations/", { query, signal })),
+  /** The same whole graph a run of the invocation returns, with no run selected. */
+  invocationGraph: async (uid: string, signal?: AbortSignal) => withUpdaterNames(await request<HistoricalRunGraph>("GET", `update-invocations/${encodeURIComponent(uid)}/graph/`, { signal })),
   invocationLogs: (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => request<UpdateLogPage>("GET", `table-update-runs/${encodeURIComponent(uid)}/invocation-logs/`, { query, signal }),
   updateLogs: async (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => request<UpdateLogPage>("GET", `time-index-table-updates/${encodeURIComponent(uid)}/logs/`, { query: { limit: 50, ...query }, signal }),
   listNamespaces: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => page<NamespaceRecord>(await request("GET", "namespaces/", { query, signal })),
