@@ -237,7 +237,18 @@ export type UpdateLog = {
   message?: string | null;
   source?: string | null;
   context?: Record<string, unknown> | null;
+  /** A span's own fields, null on a line that is not one (MetaTables #174). `duration_ms` ends at `timestamp`. */
+  parent_span_id?: string | null;
+  duration_ms?: number | null;
+  http_method?: string | null;
+  route?: string | null;
+  status_code?: number | null;
+  outcome?: string | null;
+  dependency_type?: string | null;
+  dependency_name?: string | null;
 };
+/** The span fields of a log row, in the order a reader wants them. */
+export const SPAN_FIELDS = ["http_method", "route", "status_code", "outcome", "duration_ms", "dependency_type", "dependency_name", "parent_span_id"] as const;
 
 /** One namespace a table is in: `declared` by its application's code, or added by a person (`manual`). */
 export type TableNamespace = { uid: string; name: string; source: "declared" | "manual" };

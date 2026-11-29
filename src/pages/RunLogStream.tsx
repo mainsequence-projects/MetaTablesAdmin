@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { metaTablesApi, type UpdateLog, type UpdateLogPage } from "../api";
+import { metaTablesApi, SPAN_FIELDS, type UpdateLog, type UpdateLogPage } from "../api";
 import { epoch, formatInstant, formatOffset } from "../runTimeline";
 import { Badge, Button, DetailSection, JsonBlock, LoadingIndicator, Picker, StatePanel, useRemote } from "../ui";
 
@@ -63,6 +63,8 @@ export function RunLogStream({ logs, origin, originLabel, attemptLabels, runUid,
     {page && page.truncated && <StatePanel embedded tone="warning" title="Read limit reached">Only a bounded portion of the logs is shown. Select a level to narrow it.</StatePanel>}
     {page && (logs.rows.length ? <ol className="mt-logs" aria-label="Log events" data-attempts={scope === "invocation" || undefined}>{logs.rows.map(log => {
       const { exception, ...context } = log.context ?? {};
+      // Only a span has these: an ordinary line keeps its detail as it was.
+      const span = Object.fromEntries(SPAN_FIELDS.filter(name => log[name] != null).map(name => [name, log[name]]));
       return <li key={`${log.run_uid}:${log.uid}`}>
         <details className="mt-log" data-level={log.level ?? undefined} data-current={scope === "invocation" && log.run_uid === runUid || undefined}
           data-hot={log.uid === hoveredLog || undefined} onMouseEnter={() => onHoverLog(log.uid ?? null)} onMouseLeave={() => onHoverLog(null)}>
@@ -74,7 +76,7 @@ export function RunLogStream({ logs, origin, originLabel, attemptLabels, runUid,
           </summary>
           <div className="mt-log__context">
             {typeof exception === "string" && <pre className="mt-log__exception">{exception}</pre>}
-            <JsonBlock value={{ timestamp: log.timestamp, event: log.event, source: log.source, run_uid: log.run_uid, ...context,
+            <JsonBlock value={{ timestamp: log.timestamp, event: log.event, source: log.source, run_uid: log.run_uid, ...span, ...context,
               ...typeof exception === "string" || exception === undefined ? {} : { exception } }} />
           </div>
         </details>
