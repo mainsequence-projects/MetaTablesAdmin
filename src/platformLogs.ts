@@ -31,6 +31,15 @@ export function setPlatformSender(next: PlatformSender | null) {
   snapshots.clear();
 }
 
+/**
+ * Local development outside Command Center: the Vite dev server's platform proxy sends the
+ * request with the developer's own sign-in. Only the path, the query and `accept` leave the page.
+ */
+export const localProxySender: PlatformSender = request => {
+  const { pathname, search } = new URL(request.url);
+  return fetch(`/__mainsequence__${pathname}${search}`, { headers: { accept: "application/json" }, signal: request.signal });
+};
+
 export const isPlatformCursor = (cursor: unknown): cursor is string =>
   typeof cursor === "string" && cursor.startsWith(CURSOR_PREFIX);
 

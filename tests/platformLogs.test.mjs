@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { continuePlatformLogs, isPlatformCursor, MAX_PLATFORM_PAGES, readPlatformLogs, setPlatformSender } from "../src/platformLogs.ts";
+import { continuePlatformLogs, isPlatformCursor, localProxySender, MAX_PLATFORM_PAGES, readPlatformLogs, setPlatformSender } from "../src/platformLogs.ts";
 
 globalThis.window = { location: { origin: "https://command-center.test" } };
 
@@ -93,4 +93,24 @@ test("further pages come from this page's snapshot, and platform paging stops at
   assert.equal(endless.length, MAX_PLATFORM_PAGES);
   assert.equal(endless[1].query.cursor, "more");
   assert.ok(cut.truncated);
+});
+
+test("in local development the read goes through the dev server's platform proxy", async () => {
+  const fetched = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    fetched.push({ url, headers: init.headers });
+    return Response.json({ next_cursor: null, rows: [line(RUN, "example.produced", 1)] });
+  };
+  try {
+    setPlatformSender(localProxySender);
+    const page = await readPlatformLogs(apiPage(), {});
+    assert.equal(page.availability, "available");
+    assert.equal(fetched.length, 1);
+    assert.ok(fetched[0].url.startsWith(`/__mainsequence__/api/v1/job-runs/${JOB}/logs/?operation_uid=${RUN}`));
+    assert.deepEqual(fetched[0].headers, { accept: "application/json" });
+  } finally {
+    globalThis.fetch = realFetch;
+    setPlatformSender(null);
+  }
 });
