@@ -8,6 +8,16 @@ const PAGE_SIZE = 200;
 const LEVELS = ["debug", "info", "warning", "error", "critical"];
 const levelTone = (level?: string | null) => level === "warning" ? "warning" : level === "error" || level === "critical" ? "danger" : "neutral";
 
+/** Why logs are missing. A Job run the API may not read is not an outage: it has a remedy. */
+export function LogAvailability({ page, children }: { page: UpdateLogPage; children: string }) {
+  if (Object.values(page.run_statuses ?? {}).includes("access_required")) return <StatePanel embedded tone="warning" title="The MetaTables API cannot read these Job runs">
+    The API reads run logs as its own workload User, which holds no policy on the Job of these runs.
+    The application's owner gives it reader on the application's branch, once per Environment. The runs are not affected.
+  </StatePanel>;
+  return page.availability === "available" ? null
+    : <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>{children}</StatePanel>;
+}
+
 export type LogScope = "invocation" | "attempt";
 export type InvocationLogs = ReturnType<typeof useInvocationLogs>;
 
@@ -57,9 +67,7 @@ export function RunLogStream({ logs, origin, originLabel, attemptLabels, runUid,
     {logs.first.status === "loading" && <LoadingIndicator label="Loading logs…" />}
     {logs.first.status === "error" && <StatePanel embedded tone="danger" title="Could not read logs"
       action={<Button onClick={logs.refresh}>Retry</Button>}>{logs.first.error.message}</StatePanel>}
-    {page && page.availability !== "available" && <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>
-      Some attempts have no readable capture, expired files, or an unavailable log store.
-    </StatePanel>}
+    {page && <LogAvailability page={page}>Some attempts have no readable capture, expired files, or an unavailable log store.</LogAvailability>}
     {page && page.truncated && <StatePanel embedded tone="warning" title="Read limit reached">Only a bounded portion of the logs is shown. Select a level to narrow it.</StatePanel>}
     {page && (logs.rows.length ? <ol className="mt-logs" aria-label="Log events" data-attempts={scope === "invocation" || undefined}>{logs.rows.map(log => {
       const { exception, ...context } = log.context ?? {};

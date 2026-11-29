@@ -11,6 +11,7 @@ import { DetailTabIcon } from "../detailTabIcons";
 import { detailPath } from "../navigation";
 import { updatesResource } from "../resources";
 import { Button, DetailSection, DetailView, display, Facts, formatDate, JsonBlock, StatePanel, useRemote } from "../ui";
+import { LogAvailability } from "./RunLogStream";
 
 
 const RunExplorer = lazy(() => import("./RunExplorer").then(module => ({ default: module.RunExplorer })));
@@ -116,9 +117,7 @@ export function LogsTab({ uid }: { uid: string }) {
     {remote.status === "loading" && <StatePanel embedded title="Loading logs…" />}
     {remote.status === "error" && <StatePanel embedded tone="danger" title="Could not read logs" action={<Button onClick={reset}>Refresh</Button>}>{remote.error.message}</StatePanel>}
     {page && <>
-      {page.availability !== "available" && <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>
-        Some runs have no readable capture, have expired files, or their log store is unavailable.
-      </StatePanel>}
+      <LogAvailability page={page}>Some runs have no readable capture, have expired files, or their log store is unavailable.</LogAvailability>
       {page.truncated && <StatePanel embedded tone="warning" title="Read limit reached">Only a bounded portion of the logs is shown. Select a level or exact event to narrow the results.</StatePanel>}
       <DataTable items={page.rows} getId={log => `${log.run_uid}:${log.uid}`} presentation="auto"
         emptyContent="No matching log records in this page." columns={[
