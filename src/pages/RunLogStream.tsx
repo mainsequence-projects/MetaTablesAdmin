@@ -8,12 +8,20 @@ const PAGE_SIZE = 200;
 const LEVELS = ["debug", "info", "warning", "error", "critical"];
 const levelTone = (level?: string | null) => level === "warning" ? "warning" : level === "error" || level === "critical" ? "danger" : "neutral";
 
-/** Why logs are missing. A Job run the API may not read is not an outage: it has a remedy. */
+const LOG_STATUS_NOTES: [status: string, title: string, body: string][] = [
+  ["access_required", "You cannot read the logs of these Job runs",
+    "The platform keeps these lines and shows them to people who hold viewer on the Job or reader on its branch. The Job's owners give that. The runs are not affected."],
+  ["not_served", "Command Center does not serve Job run logs to this site",
+    "These lines are in the platform's log store. Read them on the Job run in the platform."],
+  ["platform", "These logs are read through Command Center",
+    "The lines of a hosted run are in the platform's log store. Open MetaTables inside Command Center to read them here, or read them on the Job run in the platform."],
+];
+
+/** Why logs are missing. A hosted run's lines are read from the platform as the signed-in person. */
 export function LogAvailability({ page, children }: { page: UpdateLogPage; children: string }) {
-  if (Object.values(page.run_statuses ?? {}).includes("access_required")) return <StatePanel embedded tone="warning" title="The MetaTables API cannot read these Job runs">
-    The API reads run logs as its own workload User, which holds no policy on the Job of these runs.
-    The application's owner gives it reader on the application's branch, once per Environment. The runs are not affected.
-  </StatePanel>;
+  const statuses = new Set(Object.values(page.run_statuses ?? {}));
+  const note = LOG_STATUS_NOTES.find(([status]) => statuses.has(status));
+  if (note) return <StatePanel embedded tone="warning" title={note[1]}>{note[2]}</StatePanel>;
   return page.availability === "available" ? null
     : <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>{children}</StatePanel>;
 }

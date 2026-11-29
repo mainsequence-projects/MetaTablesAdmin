@@ -10,6 +10,7 @@ const code = ts.transpileModule(source, { compilerOptions: {
 } }).outputText.replaceAll('"./apiContract"', JSON.stringify(new URL("../src/apiContract.ts", import.meta.url).href))
   .replaceAll('"./inFlightReads"', JSON.stringify(new URL("../src/inFlightReads.ts", import.meta.url).href))
   .replaceAll('"./updatePipeline"', JSON.stringify(new URL("../src/updatePipeline.ts", import.meta.url).href))
+  .replaceAll('"./platformLogs"', JSON.stringify(new URL("../src/platformLogs.ts", import.meta.url).href))
   .replaceAll('"@dev-mainsequence/command-center-sdk/embed"', JSON.stringify(import.meta.resolve("@dev-mainsequence/command-center-sdk/embed")));
 const { metaTablesApi: api, setHostedMetaTablesTransport: setTransport, onRuntimeChanged } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
@@ -591,4 +592,36 @@ test("a replaced runtime instance reloads the runtime context instead of asking 
   await assert.rejects(read, /reloading its context/);
   assert.equal(notified, 1);
   stop();
+});
+
+test("a hosted log page is completed from the platform; a local one is returned as the API sent it", async () => {
+  const { setPlatformSender } = await import("../src/platformLogs.ts");
+  const run = "11111111-1111-4111-8111-111111111111", job = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const window = { start_time: "2026-11-29T09:00:00Z", end_time: "2026-11-29T10:00:00Z" };
+  const asked = [];
+  setPlatformSender(async request => {
+    asked.push(new URL(request.url).pathname);
+    return Response.json({ next_cursor: null, rows: [{ occurred_at: "2026-11-29T09:30:00Z", operation_uid: run, event: "example.produced" }] });
+  });
+  try {
+    let calls = transport();
+    const hosted = api.updateLogs("update", {});
+    await Promise.resolve();
+    calls[0].respond({ rows: [], next_cursor: null, availability: "platform", truncated: false,
+      run_statuses: { [run]: "platform" }, job_run_uids: { [run]: job }, ...window });
+    const page = await hosted;
+    assert.deepEqual(asked, [`/api/v1/job-runs/${job}/logs/`]);
+    assert.deepEqual([page.availability, page.rows.map(row => row.event)], ["available", ["example.produced"]]);
+
+    calls = transport();
+    const local = api.invocationLogs(run, { limit: 200 });
+    await Promise.resolve();
+    const sent = { rows: [{ uid: "0", run_uid: run, event: "local.line" }], next_cursor: null, availability: "available",
+      truncated: false, run_statuses: { [run]: "available" }, job_run_uids: {}, ...window };
+    calls[0].respond(sent);
+    assert.deepEqual(await local, sent);
+    assert.equal(asked.length, 1);
+  } finally {
+    setPlatformSender(null);
+  }
 });
