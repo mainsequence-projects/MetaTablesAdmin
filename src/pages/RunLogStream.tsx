@@ -1,12 +1,30 @@
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { metaTablesApi, type UpdateLog, type UpdateLogPage } from "../api";
+import { metaTablesApi, SPAN_FIELDS, type UpdateLog, type UpdateLogPage } from "../api";
 import { epoch, formatInstant, formatOffset } from "../runTimeline";
 import { Badge, Button, DetailSection, JsonBlock, LoadingIndicator, Picker, StatePanel, useRemote } from "../ui";
 
 const PAGE_SIZE = 200;
 const LEVELS = ["debug", "info", "warning", "error", "critical"];
 const levelTone = (level?: string | null) => level === "warning" ? "warning" : level === "error" || level === "critical" ? "danger" : "neutral";
+
+const LOG_STATUS_NOTES: [status: string, title: string, body: string][] = [
+  ["access_required", "You cannot read the logs of these Job runs",
+    "The platform keeps these lines and shows them to people who hold viewer on the Job or reader on its branch. The Job's owners give that. The runs are not affected."],
+  ["not_served", "Command Center does not serve Job run logs to this site",
+    "These lines are in the platform's log store. Read them on the Job run in the platform."],
+  ["platform", "These logs are read through Command Center",
+    "The lines of a hosted run are in the platform's log store. Open MetaTables inside Command Center to read them here, or read them on the Job run in the platform."],
+];
+
+/** Why logs are missing. A hosted run's lines are read from the platform as the signed-in person. */
+export function LogAvailability({ page, children }: { page: UpdateLogPage; children: string }) {
+  const statuses = new Set(Object.values(page.run_statuses ?? {}));
+  const note = LOG_STATUS_NOTES.find(([status]) => statuses.has(status));
+  if (note) return <StatePanel embedded tone="warning" title={note[1]}>{note[2]}</StatePanel>;
+  return page.availability === "available" ? null
+    : <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>{children}</StatePanel>;
+}
 
 export type LogScope = "invocation" | "attempt";
 export type InvocationLogs = ReturnType<typeof useInvocationLogs>;
@@ -57,12 +75,12 @@ export function RunLogStream({ logs, origin, originLabel, attemptLabels, runUid,
     {logs.first.status === "loading" && <LoadingIndicator label="Loading logs…" />}
     {logs.first.status === "error" && <StatePanel embedded tone="danger" title="Could not read logs"
       action={<Button onClick={logs.refresh}>Retry</Button>}>{logs.first.error.message}</StatePanel>}
-    {page && page.availability !== "available" && <StatePanel embedded tone="warning" title={`Log availability: ${page.availability}`}>
-      Some attempts have no readable capture, expired files, or an unavailable log store.
-    </StatePanel>}
+    {page && <LogAvailability page={page}>Some attempts have no readable capture, expired files, or an unavailable log store.</LogAvailability>}
     {page && page.truncated && <StatePanel embedded tone="warning" title="Read limit reached">Only a bounded portion of the logs is shown. Select a level to narrow it.</StatePanel>}
     {page && (logs.rows.length ? <ol className="mt-logs" aria-label="Log events" data-attempts={scope === "invocation" || undefined}>{logs.rows.map(log => {
       const { exception, ...context } = log.context ?? {};
+      // Only a span has these: an ordinary line keeps its detail as it was.
+      const span = Object.fromEntries(SPAN_FIELDS.filter(name => log[name] != null).map(name => [name, log[name]]));
       return <li key={`${log.run_uid}:${log.uid}`}>
         <details className="mt-log" data-level={log.level ?? undefined} data-current={scope === "invocation" && log.run_uid === runUid || undefined}
           data-hot={log.uid === hoveredLog || undefined} onMouseEnter={() => onHoverLog(log.uid ?? null)} onMouseLeave={() => onHoverLog(null)}>
@@ -74,7 +92,7 @@ export function RunLogStream({ logs, origin, originLabel, attemptLabels, runUid,
           </summary>
           <div className="mt-log__context">
             {typeof exception === "string" && <pre className="mt-log__exception">{exception}</pre>}
-            <JsonBlock value={{ timestamp: log.timestamp, event: log.event, source: log.source, run_uid: log.run_uid, ...context,
+            <JsonBlock value={{ timestamp: log.timestamp, event: log.event, source: log.source, run_uid: log.run_uid, ...span, ...context,
               ...typeof exception === "string" || exception === undefined ? {} : { exception } }} />
           </div>
         </details>

@@ -1,6 +1,7 @@
 import type { EntitySummary } from "@dev-mainsequence/command-center-sdk/resource";
 /** MetaTables API transport. The SDK carries hosted requests to this API only. */
 import { StaticSiteFastApiCredentialError } from "@dev-mainsequence/command-center-sdk/embed";
+import { continuePlatformLogs, isPlatformCursor, readPlatformLogs } from "./platformLogs";
 import { apiErrorDetail, schemaGraphRecord, tableQuery, tableRecord, updateRecord, updateRunRecord, type SchemaGraphApi, type TableApiRecord, type UpdateApiRecord } from "./apiContract";
 import { InFlightReads } from "./inFlightReads";
 import { withUpdaterNames, type PipelineDirection, type UpdatePipeline, type HistoricalRunGraph } from "./updatePipeline";
@@ -227,6 +228,8 @@ export type UpdateRun = {
 export type UpdateLogPage = {
   rows: UpdateLog[]; next_cursor: string | null; availability: string; truncated: boolean;
   run_statuses: Record<string, string>; start_time: string; end_time: string;
+  /** Run UID to Job run UID, for each run whose lines are in the platform's log store (MetaTables ADR 0035). */
+  job_run_uids?: Record<string, string>;
 };
 export type UpdateLog = {
   run_uid?: string;
@@ -237,7 +240,18 @@ export type UpdateLog = {
   message?: string | null;
   source?: string | null;
   context?: Record<string, unknown> | null;
+  /** A span's own fields, null on a line that is not one. `duration_ms` ends at `timestamp`. */
+  parent_span_id?: string | null;
+  duration_ms?: number | null;
+  http_method?: string | null;
+  route?: string | null;
+  status_code?: number | null;
+  outcome?: string | null;
+  dependency_type?: string | null;
+  dependency_name?: string | null;
 };
+/** The span fields of a log row, in the order a reader wants them. */
+export const SPAN_FIELDS = ["http_method", "route", "status_code", "outcome", "duration_ms", "dependency_type", "dependency_name", "parent_span_id"] as const;
 
 /** One namespace a table is in: `declared` by its application's code, or added by a person (`manual`). */
 export type TableNamespace = { uid: string; name: string; source: "declared" | "manual" };
@@ -598,6 +612,16 @@ export type RelationReadRequest = {
 export type RelationRowsResult = { rows: Record<string, unknown>[]; columns: string[]; has_more: boolean; limit: number; offset: number };
 const accessBase = (kind: AccessObjectKind, uid: string) => `${kind === "table" ? "meta-tables" : "namespaces"}/${encodeURIComponent(uid)}`;
 
+/**
+ * A page of logs. The API returns a local runtime's rows itself. For a hosted run it returns the
+ * run's Job run, and the lines are read from the platform as the signed-in person (ADR 0035).
+ */
+async function logPage(path: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) {
+  if (isPlatformCursor(query.cursor)) return continuePlatformLogs(query);
+  const page = await request<UpdateLogPage>("GET", path, { query, signal });
+  return Object.keys(page.job_run_uids ?? {}).length ? readPlatformLogs(page, query, signal) : page;
+}
+
 export const metaTablesApi = {
   discoverSourceRelations: (uid: string, physicalSchema?: string, signal?: AbortSignal) => request<RelationDiscovery>("GET", `data-sources/${encodeURIComponent(uid)}/relations/`, { query: { physical_schema: physicalSchema || undefined }, signal }),
   importRelations: (body: RelationImportRequest, signal?: AbortSignal) => request<RelationImportResult>("POST", "meta-tables/import-from-data-source/", { body, signal }),
@@ -686,8 +710,10 @@ export const metaTablesApi = {
   listInvocations: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => page<UpdateInvocation>(await request("GET", "update-invocations/", { query, signal })),
   /** The same whole graph a run of the invocation returns, with no run selected. */
   invocationGraph: async (uid: string, signal?: AbortSignal) => withUpdaterNames(await request<HistoricalRunGraph>("GET", `update-invocations/${encodeURIComponent(uid)}/graph/`, { signal })),
-  invocationLogs: (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => request<UpdateLogPage>("GET", `table-update-runs/${encodeURIComponent(uid)}/invocation-logs/`, { query, signal }),
-  updateLogs: async (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => request<UpdateLogPage>("GET", `time-index-table-updates/${encodeURIComponent(uid)}/logs/`, { query: { limit: 50, ...query }, signal }),
+  invocationLogs: (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => logPage(
+    `table-update-runs/${encodeURIComponent(uid)}/invocation-logs/`, query, signal),
+  updateLogs: async (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => logPage(
+    `time-index-table-updates/${encodeURIComponent(uid)}/logs/`, { limit: 50, ...query }, signal),
   listNamespaces: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => page<NamespaceRecord>(await request("GET", "namespaces/", { query, signal })),
   namespace: (uid: string, signal?: AbortSignal) => request<NamespaceRecord>("GET", `namespaces/${encodeURIComponent(uid)}/`, { signal }),
   namespaceTables: async (uid: string, query: Record<string, string | number | undefined>, signal?: AbortSignal) => mapPage(page<TableApiRecord>(await request("GET", `namespaces/${encodeURIComponent(uid)}/tables/`, { query, signal })), tableRecord),

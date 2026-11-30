@@ -12,6 +12,7 @@ import {
 } from "@dev-mainsequence/command-center-sdk/navigation";
 import { applyThemePresetToRoot, mainSequenceTheme, quartzLightTheme, resolveCommandCenterThemeById } from "@dev-mainsequence/command-center-sdk/theme";
 import { setHostedMetaTablesTransport } from "./api";
+import { localProxySender, setPlatformSender } from "./platformLogs";
 import { ASSISTANT_NAME, assistantConfiguration, hostedAssistant, isAssistantPath } from "./assistant/config";
 import { useAssistantRoutes, useDockedRail } from "./assistant/routes";
 import { adminNavigation, metatablesNavigation, navigationApplications, userGuideNavigation } from "./metatablesNavigation";
@@ -44,7 +45,11 @@ function useMetaTablesRuntime(): RuntimeState & { host: HostConnection } {
   const userUid = useRef<string | null>(null);
 
   useEffect(() => {
-    if (localDirect) return;
+    if (localDirect) {
+      // A developer API can serve as hosted: its runs' logs are read through the Vite platform proxy.
+      setPlatformSender(localProxySender);
+      return () => setPlatformSender(null);
+    }
     if (window.parent === window) {
       setState({ status: "error", message: "This deployed site needs the trusted Command Center embed to reach the MetaTables API.", generation: 0 });
       return;
@@ -84,6 +89,7 @@ function useMetaTablesRuntime(): RuntimeState & { host: HostConnection } {
         applyThemePresetToRoot(document.documentElement, { theme });
         if (identityChanged) {
           setHostedMetaTablesTransport((path, init) => client.fetchFastApi({ resourceReleaseUid: releaseUid, path }, init));
+          setPlatformSender(request => client.sendPlatformRequest(request));
           setHost({ client, userUid: context.userUid });
         }
         setState((current) => ({ status: "ready", message: "", generation: current.generation + (userChanged ? 1 : 0) }));
@@ -100,6 +106,7 @@ function useMetaTablesRuntime(): RuntimeState & { host: HostConnection } {
       window.clearTimeout(timeout);
       window.removeEventListener("message", handleMessage);
       setHostedMetaTablesTransport(null);
+      setPlatformSender(null);
       setHost({ client: null, userUid: null });
       client.dispose();
     };
