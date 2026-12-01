@@ -3,8 +3,9 @@ import "./runExplorer.css";
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApplicationPageHeader, ApplicationPageStack } from "@dev-mainsequence/command-center-sdk/layout";
+import { ResourceActionConfirmationDialog } from "@dev-mainsequence/command-center-sdk/views";
 import { Copy, Network, PanelLeftClose, PanelLeftOpen, RefreshCw } from "lucide-react";
-import { metaTablesApi, type UpdateInvocation, type UpdateLog, type UpdateRun } from "../api";
+import { ApiError, metaTablesApi, type UpdateInvocation, type UpdateLog, type UpdateRun } from "../api";
 import { detailPath } from "../navigation";
 import { epoch, formatDuration, formatInstant, runTimeline, type RunTimeline as Timeline } from "../runTimeline";
 import { headsLabel, pipelineNodeLabel, updaterNames, type HistoricalRunGraph } from "../updatePipeline";
@@ -151,6 +152,7 @@ export function RunExplorer({ tableUid, updateUid, runUid, invocationUid, invoca
       </ApplicationPageStack></div>
       <section className="mt-runs__detail" aria-label="Selected run">
         {selectedUid ? <SelectedRun key={`${selectedUid}-${generation}`} uid={selectedUid} tableUid={tableUid} updateUid={updateUid} attemptHref={attemptHref}
+          onEnded={() => setGeneration(value => value + 1)}
           historyRecord={history.status === "ready" ? history.data.runs.find(run => run.uid === selectedUid) : undefined} />
           : selectedInvocation ? <SelectedInvocation key={`${selectedInvocation}-${generation}`} uid={selectedInvocation} attemptHref={attemptHref} />
           : <StatePanel embedded title="Select a run">Its invocation timeline will appear here.</StatePanel>}
@@ -159,8 +161,43 @@ export function RunExplorer({ tableUid, updateUid, runUid, invocationUid, invoca
   </DetailSection>;
 }
 
-function SelectedRun({ uid, tableUid, updateUid, historyRecord, attemptHref }: {
-  uid: string; tableUid?: string; updateUid?: string; historyRecord?: UpdateRun; attemptHref: AttemptHref;
+/** What the API's refusal of an end means to the person who asked for it. */
+function endRunRefusal(cause: unknown) {
+  if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404))
+    return "You need editor or owner on this updater's table to end its runs.";
+  if (cause instanceof ApiError && cause.status === 409) return "This run already ended, or it no longer holds its updater. Refresh the run.";
+  return cause instanceof Error ? cause.message : "The run could not be ended.";
+}
+
+/** The way out for a run whose process stopped without reporting: nothing else ends it. */
+function EndRunAsFailed({ run, updaterLabel, onEnded }: { run: UpdateRun; updaterLabel?: string; onEnded: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const updateUid = run.table_update_uid;
+  if (!updateUid) return null;
+  async function confirm() {
+    setWorking(true); setError(null);
+    try {
+      await metaTablesApi.endRunAsFailed(updateUid!, run.uid);
+      setAsking(false);
+      onEnded();
+    } catch (cause) { setError(endRunRefusal(cause)); }
+    finally { setWorking(false); }
+  }
+  return <>
+    <Button variant="secondary" size="small" onClick={() => { setError(null); setAsking(true); }}>End as failed</Button>
+    {asking && <ResourceActionConfirmationDialog title="End this run as failed"
+      actionLabel={`End the run of ${updaterLabel || "this updater"} as failed`}
+      description="The run is recorded as failed with the reason process stopped, and its updater is free to run again. Everything downstream of it in the invocation is blocked."
+      warning="Do this only when the run's process is gone. A process that is still running keeps calculating, and another run can then start the same updater beside it."
+      tone="danger" confirmationValue="" onConfirmationValueChange={() => {}} confirmButtonLabel="End as failed" pending={working} presentation="auto"
+      error={error ?? undefined} onClose={() => { setAsking(false); setError(null); }} onConfirm={confirm} />}
+  </>;
+}
+
+function SelectedRun({ uid, tableUid, updateUid, historyRecord, attemptHref, onEnded }: {
+  uid: string; tableUid?: string; updateUid?: string; historyRecord?: UpdateRun; attemptHref: AttemptHref; onEnded: () => void;
 }) {
   const remote = useRemote(`run-detail-${uid}`, signal => metaTablesApi.run(uid, signal));
   const context = useRemote(`run-graph-${uid}`, signal => metaTablesApi.runGraph(uid, signal));
@@ -181,7 +218,10 @@ function SelectedRun({ uid, tableUid, updateUid, historyRecord, attemptHref }: {
     if (!attemptLabels.has(run.uid)) attemptLabels.set(run.uid, updaterLabel || run.table_update_uid || run.uid);
     return <ApplicationPageStack>
       <RunSummary run={run} updaterLabel={updaterLabel} graph={graph} scoped={Boolean(tableUid || updateUid)} />
-      {outcome(run) === "unfinished" && <StatePanel embedded title="Completion not recorded">States show the last reported progress; they do not confirm the client is still running.</StatePanel>}
+      {outcome(run) === "unfinished" && <StatePanel embedded title="Completion not recorded"
+        action={<EndRunAsFailed run={run} updaterLabel={updaterLabel} onEnded={onEnded} />}>
+        States show the last reported progress; they do not confirm the client is still running. A run whose process is gone holds its updater until it is ended.
+      </StatePanel>}
       <RemoteContent state={context} loading="Loading execution context…">{saved => saved.availability === "available" && timeline
         ? <InvocationSection graph={saved} timeline={timeline} runUid={run.uid} logs={logs.rows} hoveredLog={hoveredLog} onHoverLog={setHoveredLog} attemptHref={attemptHref} />
         : <StatePanel embedded title="Historical graph unavailable">This run has no captured invocation graph. Its details and logs remain accessible.</StatePanel>}

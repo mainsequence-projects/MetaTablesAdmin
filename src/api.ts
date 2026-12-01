@@ -706,6 +706,13 @@ export const metaTablesApi = {
   tableRuns: async (uid: string, offset: number, signal?: AbortSignal, limit = 25) => mapPage(page<Parameters<typeof updateRunRecord>[0]>(await request("GET", "table-update-runs/", { query: { output_table_uid: uid, limit, offset }, signal })), updateRunRecord),
   listRuns: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => mapPage(page<Parameters<typeof updateRunRecord>[0]>(await request("GET", "table-update-runs/", { query, signal })), updateRunRecord),
   run: async (uid: string, signal?: AbortSignal) => updateRunRecord(await request<Parameters<typeof updateRunRecord>[0]>("GET", `table-update-runs/${encodeURIComponent(uid)}/`, { signal })),
+  /**
+   * End a run whose process stopped without reporting its end: it is recorded as failed and
+   * its updater is free to run again. The API asks for editor or owner on the updater's table.
+   */
+  endRunAsFailed: (updateUid: string, runUid: string) => request<unknown>("PATCH",
+    `time-index-table-updates/${encodeURIComponent(updateUid)}/set-end-of-execution/`,
+    { body: { table_update_run_uid: runUid, error_on_update: true, reason: "process_stopped" } }),
   runGraph: async (uid: string, signal?: AbortSignal) => withUpdaterNames(await request<HistoricalRunGraph>("GET", `table-update-runs/${encodeURIComponent(uid)}/graph/`, { signal })),
   listInvocations: async (query: Record<string, string | number | undefined>, signal?: AbortSignal) => page<UpdateInvocation>(await request("GET", "update-invocations/", { query, signal })),
   /** The same whole graph a run of the invocation returns, with no run selected. */

@@ -393,6 +393,40 @@ try {
   await page.getByText('Execution context is temporarily unavailable.', { exact: true }).waitFor();
   await page.getByText('Captured log from graph-error-run', { exact: true }).waitFor();
   assert.equal(await timeline.count(), 0, 'graph failure must not invent a timeline');
+
+  // A run whose process stopped holds its updater until someone ends it: the run's own page offers that.
+  let stuckEnded = false;
+  const endRequests = [];
+  const fulfill = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/table-update-runs/stuck-run/graph/', route => fulfill(route, 200,
+    { availability: 'unavailable', run_uid: 'stuck-run', invocation_uid: null, nodes: [], edges: [], head_ids: [], partial: false }));
+  await page.route('**/table-update-runs/stuck-run/invocation-logs/**', route => fulfill(route, 200,
+    { rows: [], next_cursor: null, availability: 'available', run_statuses: {}, truncated: false, start_time: at('2026-09-26', 0), end_time: at('2026-09-26', 60) }));
+  await page.route('**/table-update-runs/stuck-run/', route => fulfill(route, 200, { uid: 'stuck-run', invocation_uid: null, invocation_head: false,
+    table_update_uid: 'returns', updater_label: 'DailyReturns', update_time_start: at('2026-09-26', 0), update_time_end: stuckEnded ? at('2026-09-26', 60) : null,
+    error_on_update: stuckEnded, outcome: stuckEnded ? 'failed' : 'unfinished', graph_availability: 'unavailable' }));
+  await page.route('**/time-index-table-updates/returns/set-end-of-execution/', route => {
+    endRequests.push({ method: route.request().method(), body: route.request().postDataJSON() });
+    // The first answer is the API's refusal of a person without the role.
+    if (endRequests.length === 1) return fulfill(route, 404, { detail: 'TimeIndexTableUpdate not found.' });
+    stuckEnded = true;
+    return fulfill(route, 200, { metadata: { uid: 'returns' } });
+  });
+  await page.goto(`${origin}/runs/stuck-run`);
+  await page.getByText('Completion not recorded', { exact: true }).waitFor();
+  assert.match(await summary.innerText(), /Unfinished/);
+  await page.getByRole('button', { name: 'End as failed', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText(/only when the run's process is gone/).waitFor();
+  assert.equal(endRequests.length, 0, 'nothing is sent before the person confirms');
+  await dialog.getByRole('button', { name: 'End as failed', exact: true }).click();
+  await dialog.getByText("You need editor or owner on this updater's table to end its runs.", { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'End as failed', exact: true }).click();
+  await summary.getByText('Failed', { exact: true }).waitFor();
+  assert.deepEqual(endRequests.map(request => request.method), ['PATCH', 'PATCH']);
+  assert.deepEqual(endRequests[1].body, { table_update_run_uid: 'stuck-run', error_on_update: true, reason: 'process_stopped' });
+  assert.equal(await page.getByRole('button', { name: 'End as failed', exact: true }).count(), 0, 'an ended run offers no end');
+  assert.equal(await page.getByText('Completion not recorded', { exact: true }).count(), 0);
   assert.deepEqual(errors, []);
   console.log('Run explorer: invocation timeline order, states, waits and events; invocation and attempt logs; hover linking; failure and blocked states; history grouping, races and scopes; on-demand lineage; layout and mobile passed.');
 } finally {
