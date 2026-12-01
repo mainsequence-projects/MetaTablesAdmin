@@ -406,6 +406,17 @@ test("the table Updates tab requests its backend page and maps producer details"
 });
 
 
+test("ending a run as failed names the run, the failure and why", async () => {
+  const calls = transport();
+  const ended = api.endRunAsFailed("update uid", "run");
+  await Promise.resolve();
+  assert.equal(calls[0].path, "/time-index-table-updates/update%20uid/set-end-of-execution/");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { table_update_run_uid: "run", error_on_update: true, reason: "process_stopped" });
+  calls[0].respond({ metadata: { uid: "update uid" } });
+  await ended;
+});
+
 test("run history and log cursors use the implemented MetaTables routes", async () => {
   const calls = transport();
   const history = api.updateRuns("update", 25);
